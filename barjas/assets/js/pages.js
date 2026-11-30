@@ -285,9 +285,8 @@
     var q = '', jenis = '';
     var isi = el('div');
     function gambar() {
-      var list = (App.canManage() ? App.state.master.satker : App.satkerSaya())
-        .filter(function (s) { return (!jenis || s.jenis === jenis) && cocok(s, q, ['nama', 'kode_satker', 'singkatan', 'kecamatan']); })
-        .sort(function (a, b) { return (a.jenis + a.nama).localeCompare(b.jenis + b.nama); });
+      var list = App.urutkanSatker((App.canManage() ? App.state.master.satker : App.satkerSaya())
+        .filter(function (s) { return (!jenis || s.jenis === jenis) && cocok(s, q, ['nama', 'kode_satker', 'singkatan', 'kecamatan']); }));
       clear(isi).appendChild(list.length ? UI.table([
         { label: 'Nama', render: function (s) {
           return el('div', null, [el('span.tegas', { text: s.nama }),

@@ -2,6 +2,21 @@
 (function (w) {
   'use strict';
 
+  var kolatorSatker = new Intl.Collator('id-ID', { numeric: true, sensitivity: 'base' });
+
+  /* Urutan nama satker memahami angka di dalam nama (MTsN 2 sebelum MTsN 10).
+     Master diurutkan sekali agar semua combobox memakai urutan yang konsisten. */
+  function urutkanSatker(list) {
+    return (Array.isArray(list) ? list : []).slice().sort(function (a, b) {
+      var jenis = kolatorSatker.compare(String(a && a.jenis || ''), String(b && b.jenis || ''));
+      if (jenis) return jenis;
+      var nama = kolatorSatker.compare(String(a && a.nama || ''), String(b && b.nama || ''));
+      if (nama) return nama;
+      return kolatorSatker.compare(String(a && a.id || ''), String(b && b.id || ''));
+    });
+  }
+  w.urutkanSatker = urutkanSatker;
+
   function shell() {
     return '<section id="barjas-root" class="barjas-module">' +
       '<div id="barjas-bar"></div>' +
@@ -51,6 +66,7 @@
     penyedia: function (id) { return App.peta.penyedia[id] || null; },
     pengguna: function (id) { return App.peta.users[id] || null; },
     namaSatker: function (id) { var s = App.satker(id); return s ? s.nama : '—'; },
+    urutkanSatker: urutkanSatker,
 
     jenis: function (id) {
       var j = C.JENIS_PENGADAAN.filter(function (x) { return x.id === id; })[0];
@@ -75,6 +91,7 @@
       var cache = paksa ? null : Store.get(cacheKey, C.CACHE_TTL);
       var p = cache ? Promise.resolve(cache) : API.call('bootstrap', { tahun: App.state.tahun });
       return p.then(function (m) {
+        m.satker = urutkanSatker(m.satker);
         Store.set(cacheKey, m);
         App.state.master = m;
         App.peta = { satker: {}, pejabat: {}, penyedia: {}, users: {} };
