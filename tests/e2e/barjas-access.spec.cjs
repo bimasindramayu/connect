@@ -70,6 +70,12 @@ test('BMN and Barjas are separate account roles; old Pengelola Pengadaan stays l
     expect(roles).not.toContain('pengadaan');
   }
   expect(core).toContain("bmn: 'BMN', barjas: 'Barjas'");
+  expect(core).toContain("bmn_barjas: 'BMN/Barjas (akun lama)'");
+  expect(accounts).toContain("['pengadaan', 'bmn_barjas'].includes(r.role)");
+  expect(bopEdge).toContain("['pengadaan', 'bmn_barjas'].includes(role)");
+  expect(bopEdge).toContain("me.role === 'bmn_barjas'");
+  expect(bmnUi).toContain("me.role === 'bmn_barjas'");
+  expect(bmnGas).toContain("role === 'bmn_barjas'");
   expect(accounts).toContain('Role BMN dapat mengelola inventaris BMN lintas satker.');
   expect(accounts).toContain('Role Barjas mendapat akses ke seluruh modul BARJAS.');
   expect(access).toContain("bmn: ['bmn']");
@@ -95,5 +101,10 @@ test('BMN and Barjas are separate account roles; old Pengelola Pengadaan stays l
   expect(bopEdge).toContain("me.role === 'admin' || me.role === 'bmn'");
   expect(bopEdge).not.toContain("me.role === 'barjas'");
   expect(barjasSql).toContain("'pengadaan','bmn','barjas'))");
-  expect(bopSql).toContain("c.def like '%''bmn''%' and c.def like '%''barjas''%'");
+  expect(bopSql).toContain("c.def like '%''bmn''%' and c.def like '%''barjas''%' and c.def like '%''bmn_barjas''%'");
+  expect(bopSql).toContain("'bmn','barjas','bmn_barjas'");
+  expect(barjasSql).toContain("'bmn','barjas','bmn_barjas'");
+  expect(bopSql).toContain("role text not null check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'))");
+  expect(bopSql).toContain("when 'bmn_barjas' then 'BMN/Barjas (akun lama)'");
+  expect(barjasSql).toContain("when 'bmn_barjas' then 'BMN/Barjas (akun lama)'");
 });

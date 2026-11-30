@@ -63,14 +63,14 @@ end $$;
 
 -- 1) PROFIL AKUN DAN PERAN -------------------------------------------------------------
 -- Peran: admin | operator (= Operator KUA, terikat ke satu KUA lewat kua_id) | bendahara_bop | verifikator_bop | bast_nr |
--- kemasjidan | pnbp_nr | bmn (pengelola inventaris BMN) | barjas (akses BARJAS) | pengadaan (peran legacy untuk kompatibilitas akun lama). Daftar ini juga ada di handle_new_user(), set_hak_akses(),
+-- kemasjidan | pnbp_nr | bmn (role baru BMN) | barjas (role baru BARJAS) | bmn_barjas dan pengadaan (role legacy, bukan untuk akun baru). Daftar ini juga ada di handle_new_user(), set_hak_akses(),
 -- supabase/functions/bop/index.ts (PERAN) dan js/core.js (PERAN): ubah semuanya bersama.
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   nama text not null,
   kua text,
   role text not null default 'operator'
-    check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas')),
+    check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas')),
   created_at timestamptz not null default now()
 );
 alter table public.profiles enable row level security;
@@ -81,12 +81,12 @@ declare c record; sudah boolean := false;
 begin
   for c in select conname, pg_get_constraintdef(oid) as def from pg_constraint
             where conrelid = 'public.profiles'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%role%' loop
-    if c.def like '%pnbp_nr%' and c.def like '%pengadaan%' and c.def like '%''bmn''%' and c.def like '%''barjas''%' then sudah := true;
+    if c.def like '%pnbp_nr%' and c.def like '%pengadaan%' and c.def like '%''bmn''%' and c.def like '%''barjas''%' and c.def like '%''bmn_barjas''%' then sudah := true;
     else execute format('alter table public.profiles drop constraint %I', c.conname); end if;
   end loop;
   if not sudah then
     alter table public.profiles add constraint profiles_role_check
-      check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas'));
+      check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'));
   end if;
 end $$;
 
@@ -201,29 +201,29 @@ $$;
 create or replace function public.peran_label(p_role text) returns text language sql immutable as $$
   select case p_role when 'admin' then 'Admin' when 'operator' then 'Operator KUA' when 'bendahara_bop' then 'Bendahara BOP'
     when 'verifikator_bop' then 'Verifikator BOP' when 'bast_nr' then 'BAST NR' when 'kemasjidan' then 'Kemasjidan'
-    when 'pnbp_nr' then 'PNBP NR' when 'bmn' then 'BMN' when 'barjas' then 'Barjas' when 'pengadaan' then 'Pengelola Pengadaan (akun lama)' else p_role end;
+    when 'pnbp_nr' then 'PNBP NR' when 'bmn' then 'BMN' when 'barjas' then 'Barjas' when 'bmn_barjas' then 'BMN/Barjas (akun lama)' when 'pengadaan' then 'Pengelola Pengadaan (akun lama)' else p_role end;
 $$;
 
 create table if not exists public.hak_akses (
-  role text not null check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas')),
+  role text not null check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas')),
   menu text not null,
   updated_by uuid references auth.users(id), updated_at timestamptz not null default now(),
   primary key (role, menu)
 );
 alter table public.hak_akses enable row level security;
 
--- Pertahankan peran pengadaan lama agar akun dan data yang sudah ada tetap kompatibel.
+-- Pertahankan role pengadaan dan bmn_barjas lama agar akun serta hak akses yang sudah ada tetap kompatibel.
 do $$
 declare c record; sudah boolean := false;
 begin
   for c in select conname, pg_get_constraintdef(oid) as def from pg_constraint
     where conrelid = 'public.hak_akses'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%role%' loop
-    if c.def like '%pengadaan%' and c.def like '%''bmn''%' and c.def like '%''barjas''%' then sudah := true;
+    if c.def like '%pengadaan%' and c.def like '%''bmn''%' and c.def like '%''barjas''%' and c.def like '%''bmn_barjas''%' then sudah := true;
     else execute format('alter table public.hak_akses drop constraint %I', c.conname); end if;
   end loop;
   if not sudah then
     alter table public.hak_akses add constraint hak_akses_role_check
-      check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas'));
+      check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'));
   end if;
 end $$;
 
@@ -266,7 +266,7 @@ begin
   if not public.is_admin() then raise exception 'Hanya admin yang dapat mengatur hak akses menu.'; end if;
   if p_data is null or jsonb_typeof(p_data) <> 'object' then raise exception 'Format hak akses tidak valid.'; end if;
   for r in select key from jsonb_each(p_data) loop
-    if r not in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas') then
+    if r not in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas') then
       raise exception 'Peran % tidak dikenal atau tidak dapat diubah (Admin selalu memiliki semua menu).', r; end if;
     if jsonb_typeof(p_data -> r) <> 'array' then raise exception 'Daftar menu untuk % tidak valid.', peran_label(r); end if;
     select coalesce(array_agg(distinct x), '{}'::text[]) into menus from jsonb_array_elements_text(p_data -> r) x;
