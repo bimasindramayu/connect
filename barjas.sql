@@ -4,7 +4,7 @@
 
 begin;
 
--- 1. Pertahankan daftar peran lama untuk kompatibilitas. BARJAS diberikan melalui hak_akses BIMASATU.
+-- 1. Constraint menerima dua role baru (BMN dan Barjas) serta role legacy agar data akun lama tetap valid. BARJAS diberikan melalui hak_akses BIMASATU.
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
   check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'));
@@ -69,7 +69,7 @@ create or replace function public.peran_label(p_role text) returns text language
     when 'pnbp_nr' then 'PNBP NR' when 'bmn' then 'BMN' when 'barjas' then 'Barjas' when 'bmn_barjas' then 'BMN/Barjas (akun lama)' when 'pengadaan' then 'Pengelola Pengadaan (akun lama)' else p_role end;
 $$;
 
--- Trigger ini membatasi akun baru ke peran BIMASATU standar; role pengadaan hanya kompatibilitas akun lama.
+-- Trigger ini membatasi akun baru ke role BIMASATU yang baru; bmn_barjas dan pengadaan hanya dipertahankan untuk akun lama.
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare

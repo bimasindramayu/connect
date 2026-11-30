@@ -62,9 +62,9 @@ do $$ begin
 end $$;
 
 -- 1) PROFIL AKUN DAN PERAN -------------------------------------------------------------
--- Peran: admin | operator (= Operator KUA, terikat ke satu KUA lewat kua_id) | bendahara_bop | verifikator_bop | bast_nr |
--- kemasjidan | pnbp_nr | bmn (role baru BMN) | barjas (role baru BARJAS) | bmn_barjas dan pengadaan (role legacy, bukan untuk akun baru). Daftar ini juga ada di handle_new_user(), set_hak_akses(),
--- supabase/functions/bop/index.ts (PERAN) dan js/core.js (PERAN): ubah semuanya bersama.
+-- Peran akun baru: admin | operator (= Operator KUA, terikat ke satu KUA lewat kua_id) | bendahara_bop | verifikator_bop | bast_nr |
+-- kemasjidan | pnbp_nr | bmn (BMN) | barjas (BARJAS). Role lama bmn_barjas dan pengadaan hanya dipertahankan di constraint serta label agar data akun lama tetap valid;
+-- keduanya tidak dapat ditetapkan untuk akun baru. Daftar role baru juga ada di handle_new_user(), PERAN pada Edge Function, dan js/core.js.
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   nama text not null,

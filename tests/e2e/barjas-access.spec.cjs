@@ -105,6 +105,9 @@ test('BMN and Barjas are separate account roles; old Pengelola Pengadaan stays l
   expect(bopSql).toContain("'bmn','barjas','bmn_barjas'");
   expect(barjasSql).toContain("'bmn','barjas','bmn_barjas'");
   expect(bopSql).toContain("role text not null check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'))");
+  expect(barjasSql).toContain("check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'))");
+  expect(bopSql).toContain("'barjas','bmn_barjas') then");
+  expect(barjasSql).toContain("'barjas','bmn_barjas') then");
   expect(bopSql).toContain("when 'bmn_barjas' then 'BMN/Barjas (akun lama)'");
   expect(barjasSql).toContain("when 'bmn_barjas' then 'BMN/Barjas (akun lama)'");
 });
