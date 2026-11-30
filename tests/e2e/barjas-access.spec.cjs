@@ -93,7 +93,7 @@ test('BMN and Barjas are separate account roles; old Pengelola Pengadaan stays l
     expect(sql).toContain("'bmn','barjas'");
   }
   expect(bopSql).toContain("values ('bmn','bmn'),('barjas','barjas')");
-  expect(barjasSql).toContain("values ('barjas','barjas')");
+  expect(barjasSql).toContain("values ('bmn','bmn'),('barjas','barjas')");
   expect(bmnUi).toContain("me.role === 'bmn'");
   expect(bmnUi).not.toContain("me.role === 'barjas'");
   expect(bmnGas).toContain("role === 'admin' || role === 'bmn'");
