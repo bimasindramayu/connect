@@ -1,0 +1,34 @@
+name: Tes Pemetaan Tanah Wakaf
+
+on:
+  push:
+    branches:
+      - feat/pemetaan-tanah-wakaf
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'js/tanah-wakaf.js'
+      - 'js/tanah-wakaf-public.js'
+      - 'css/tanah-wakaf.css'
+      - 'tanah-wakaf.html'
+      - 'bop.sql'
+      - 'tests/tanah-wakaf.test.cjs'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Uji kontrak modul dan hak akses
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Jalankan tes
+        run: npm test
