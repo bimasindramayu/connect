@@ -94,7 +94,7 @@ function twPubDrawMarkers() {
     });
     marker.addListener('click', () => {
       twPub.info.setContent('<div class="tw-info"><b>' + twPubEsc(r.nama_lokasi) + '</b><span>' + twPubEsc(r.peruntukan) + ' · ' + twPubArea(r.luas_m2) + ' m²</span>' +
-        '<button class="btn btn-sm btn-primary" type="button" onclick="window.twPublicSelectId(\\'' + r.id + '\\')">Lihat detail</button></div>');
+        '<button class="btn btn-sm btn-primary" type="button" onclick="window.twPublicSelectId(&quot;' + r.id + '&quot;)">Lihat detail</button></div>');
       twPub.info.open({ map: twPub.map, anchor: marker });
       twPubOpenDetail(r);
     });
