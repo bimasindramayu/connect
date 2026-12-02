@@ -36,7 +36,7 @@ function loadInternal(role = 'operator') {
     pages: {},
     document: { querySelectorAll: () => [] },
     window: {},
-    google: {}
+    L: { tileLayer: (url, options) => ({ url, options, addTo(map) { map.layers.push(this); return this; } }) }
   };
   vm.createContext(context);
   vm.runInContext(internalSource + '\nglobalThis.__wakafTest = { TW, twVisibleRows, twKuaOptions, twIsAdmin, twCanManage, twSetMapType };', context);
@@ -45,11 +45,11 @@ function loadInternal(role = 'operator') {
 
 function loadPublic() {
   const context = {
-    CFG: { mapsKey: '' },
+    CFG: {},
     window: {},
     document: { addEventListener() {}, querySelectorAll: () => [] },
     supabase: {},
-    google: {}
+    L: { tileLayer: (url, options) => ({ url, options, addTo(map) { map.layers.push(this); return this; } }) }
   };
   vm.createContext(context);
   vm.runInContext(publicSource + '\nglobalThis.__wakafPublicTest = { twPub, twPubFiltered, twPubMapType };', context);
@@ -97,24 +97,33 @@ test('KUA nonaktif tetap tersedia untuk mengedit data lama, tetapi tidak untuk e
   assert.doesNotMatch(app.twKuaOptions(''), /KUA Kec\. Lohbener/);
 });
 
-test('peta internal dan publik menyediakan pilihan Map serta Satellite', () => {
-  assert.match(internalSource, /data-tw-maptype="satellite"/);
-  assert.match(publicHtml, /data-tw-pub-maptype="satellite"/);
+test('peta Leaflet menyediakan layer Map gratis dan citra satelit EOX 2016 tanpa API key', () => {
+  assert.match(internalSource, /L\.map\(/);
+  assert.match(publicSource, /L\.map\(/);
+  assert.match(internalSource, /tile\.openstreetmap\.org/);
+  assert.match(publicSource, /tile\.openstreetmap\.org/);
+  assert.match(internalSource, /s2cloudless_3857/);
+  assert.match(publicSource, /s2cloudless_3857/);
+  assert.doesNotMatch(internalSource + publicSource + read('js/config.js'), /maps\.googleapis\.com|mapsKey/);
+  assert.match(html, /leaflet@1\.9\.4\/dist\/leaflet\.js/);
+  assert.match(publicHtml, /leaflet@1\.9\.4\/dist\/leaflet\.js/);
+
   const app = loadInternal();
-  let internalType = '';
-  app.TW.map = { setMapTypeId: value => { internalType = value; } };
+  const internalMap = { layers: [], removeLayer(layer) { this.layers = this.layers.filter(x => x !== layer); } };
+  app.TW.map = internalMap;
   app.twSetMapType('satellite');
-  assert.equal(internalType, 'satellite');
+  assert.match(app.TW.baseLayer.url, /s2cloudless_3857/);
+  assert.equal(app.TW.baseLayer.options.maxNativeZoom, 14);
   app.twSetMapType('roadmap');
-  assert.equal(internalType, 'roadmap');
+  assert.match(app.TW.baseLayer.url, /tile\.openstreetmap\.org/);
 
   const pub = loadPublic();
-  let publicType = '';
-  pub.twPub.map = { setMapTypeId: value => { publicType = value; } };
+  const publicMap = { layers: [], removeLayer(layer) { this.layers = this.layers.filter(x => x !== layer); } };
+  pub.twPub.map = publicMap;
   pub.twPubMapType('satellite');
-  assert.equal(publicType, 'satellite');
+  assert.match(pub.twPub.baseLayer.url, /s2cloudless_3857/);
   pub.twPubMapType('roadmap');
-  assert.equal(publicType, 'roadmap');
+  assert.match(pub.twPub.baseLayer.url, /tile\.openstreetmap\.org/);
 });
 
 test('filter publik hanya bekerja pada data yang diberikan melalui view publik', () => {
