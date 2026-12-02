@@ -70,6 +70,10 @@ function twSetMapType(type) {
       keepBuffer: 2
     }).addTo(TW.map);
   }
+  const sourceNote = $('tw-map-source-note');
+  if (sourceNote) sourceNote.textContent = TW.mapType === 'satellite'
+    ? 'Citra satelit Sentinel-2 tahun 2016 · resolusi sekitar 10 m'
+    : 'Peta jalan OpenStreetMap';
   document.querySelectorAll('[data-tw-maptype]').forEach(b => {
     const on = b.dataset.twMaptype === TW.mapType;
     b.classList.toggle('active', on);
@@ -356,7 +360,7 @@ async function pageTanahWakaf() {
     '<section class="tw-map-panel"><div class="tw-map-toolbar"><div><b>Peta Kabupaten Indramayu</b><small>Pin berwarna menunjukkan peruntukan tanah wakaf</small></div>' +
     '<div class="btn-group btn-group-sm" role="group" aria-label="Jenis peta"><button type="button" class="btn btn-outline-secondary active" data-tw-maptype="roadmap" aria-pressed="true">Map</button><button type="button" class="btn btn-outline-secondary" data-tw-maptype="satellite" aria-pressed="false">Satellite</button></div></div>' +
     '<div id="tw-map" class="tw-map"><div class="tw-map-wait"><span class="spinner-border"></span><b>Menyiapkan peta…</b></div></div>' +
-    '<div class="tw-map-foot"><span><i class="bx bx-mouse"></i> Klik peta untuk menambahkan titik</span><span><i class="bx bx-current-location"></i> Koordinat dapat disesuaikan pada formulir</span></div></section></div>' +
+    '<div class="tw-map-foot"><span><i class="bx bx-mouse"></i> Klik peta untuk menambahkan titik</span><span><i class="bx bx-current-location"></i> Koordinat dapat disesuaikan pada formulir</span><span id="tw-map-source-note">Peta jalan OpenStreetMap</span></div></section></div>' +
     '<div class="tw-legend">' + TW_KATEGORI.map(x => '<span><i style="--tw-dot:' + TW_WARNA[x] + '"></i>' + x + '</span>').join('') + '</div></div>';
 
   $('tw-add').onclick = () => twOpenForm();
