@@ -141,7 +141,7 @@ test('menu wakaf terdaftar dan hanya dapat diberikan kepada Operator KUA', () =>
 test('RLS membatasi Operator pada KUA sendiri dan penghapusan hanya untuk Admin', () => {
   assert.match(sql, /create policy tanah_wakaf_authenticated_read[\s\S]*?kua_id = public\.my_kua\(\)/);
   assert.match(sql, /create policy tanah_wakaf_insert[\s\S]*?kua_id = public\.my_kua\(\)/);
-  assert.match(sql, /create policy tanah_wakaf_update[\s\S]*?kua_id = public\.my_kua\(\)/);
+  assert.match(sql, /create policy tanah_wakaf_update[\s\S]*?kua_id = public\.my_kua\(\)[\s\S]*?is_published = false/);
   assert.match(sql, /create policy tanah_wakaf_admin_delete[\s\S]*?for delete to authenticated using \(public\.is_admin\(\)\)/);
   assert.match(sql, /new\.kua_id is distinct from old\.kua_id/);
   assert.match(sql, /new\.is_published is distinct from old\.is_published/);
