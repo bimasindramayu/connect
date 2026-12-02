@@ -95,8 +95,8 @@ test('KUA nonaktif tetap tersedia untuk mengedit data lama, tetapi tidak untuk e
 });
 
 test('peta internal dan publik menyediakan pilihan Map serta Satellite', () => {
-  assert.match(internalSource, /data-tw-maptype=\\"satellite\\"/);
-  assert.match(publicHtml, /data-tw-pub-maptype=\\"satellite\\"/);
+  assert.match(internalSource, /data-tw-maptype="satellite"/);
+  assert.match(publicHtml, /data-tw-pub-maptype="satellite"/);
   const app = loadInternal();
   let internalType = '';
   app.TW.map = { setMapTypeId: value => { internalType = value; } };
