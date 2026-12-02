@@ -9,9 +9,9 @@
 const AKSES_PERAN = ['operator', 'bendahara_bop', 'verifikator_bop', 'bast_nr', 'kemasjidan', 'pnbp_nr', 'bmn', 'barjas'];   // peran yang hak aksesnya dapat diubah (Admin selalu semua menu)
 const AKSES_ADMIN = ['akses', 'impor'];                                                                      // khusus Admin, tidak dapat diberikan
 const AKSES_TAK_OPERATOR = ['anggaran', 'verifikasi', 'metode', 'sakti', 'config'];                          // Operator KUA hanya boleh mengakses data KUA-nya sendiri
-const AKSES_HANYA_OPERATOR = { realisasi: 'Khusus Operator KUA (mengisi Realisasi KUA sendiri)', dashboard: 'Khusus Operator KUA (ringkasan KUA-nya sendiri)' };   // menu yang hanya dapat diberikan ke Operator KUA
+const AKSES_HANYA_OPERATOR = { realisasi: 'Khusus Operator KUA (mengisi Realisasi KUA sendiri)', dashboard: 'Khusus Operator KUA (ringkasan KUA-nya sendiri)', wakaf: 'Khusus Operator KUA (mengelola data tanah wakaf KUA-nya sendiri)' };   // menu yang hanya dapat diberikan ke Operator KUA
 const AKSES_BAWAAN = {   // isi awal di bop.sql (tombol "Kembalikan ke bawaan" hanya mencentang ulang; tersimpan bila Simpan ditekan)
-  operator: ['dashboard', 'pegawai', 'bop', 'rpd', 'realisasi', 'laporan', 'bmn'],
+  operator: ['dashboard', 'pegawai', 'wakaf', 'bop', 'rpd', 'realisasi', 'laporan', 'bmn'],
   bendahara_bop: ['bop', 'rpd', 'verifikasi', 'sakti', 'laporan'],
   verifikator_bop: ['bop', 'rpd', 'verifikasi', 'laporan'],
   bast_nr: ['bast', 'bast-buat', 'bast-pegawai', 'bast-setting'],
@@ -25,6 +25,8 @@ const MENU_DEF = [
   ['KUA', [
     ['dashboard', 'Dashboard', 'Halaman awal Operator KUA: sudah/belum Realisasi bulan ini, Realisasi dibanding anggaran BOP, kepala dan alamat KUA, statistik SDM. Khusus Operator KUA.'],
     ['pegawai', 'Pegawai KUA', 'Data pegawai KUA (nama + gelar, NIP, jenis ASN: PNS, PPPK, PPPK Paruh Waktu, Honor; pangkat/golongan, jabatan, jabatan tambahan Kepala/Plt. Kepala KUA, HP/WA). Operator KUA: menambah, mengubah, menghapus, dan memindahkan (transfer) pegawai KUA-nya sendiri. Admin: semua KUA. Peran lain: hanya melihat semua KUA.']]],
+  ['Tanah Wakaf', [
+    ['wakaf', 'Tanah Wakaf', 'Pemetaan lokasi tanah wakaf. Operator KUA menginput dan mengubah data KUA-nya sendiri; Admin mengelola seluruh KUA dan menentukan data yang tampil pada peta publik.']]],
   ['BOP', [
     ['bop', 'Halaman BOP', 'Halaman depan BOP: kartu pilihan modul dan ringkasan SAKTI.'],
     ['anggaran', 'Anggaran', 'Menetapkan anggaran tahunan tiap KUA. Tidak untuk Operator KUA.'],
