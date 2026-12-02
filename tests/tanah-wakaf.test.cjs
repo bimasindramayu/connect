@@ -108,6 +108,9 @@ test('peta Leaflet menyediakan layer Map gratis dan citra satelit EOX 2016 tanpa
   assert.match(html, /leaflet@1\.9\.4\/dist\/leaflet\.js/);
   assert.match(publicHtml, /leaflet@1\.9\.4\/dist\/leaflet\.js/);
 
+  assert.match(internalSource, /Citra satelit Sentinel-2 tahun 2016/);
+  assert.match(publicSource, /Citra satelit Sentinel-2 tahun 2016/);
+
   const app = loadInternal();
   const internalMap = { layers: [], removeLayer(layer) { this.layers = this.layers.filter(x => x !== layer); } };
   app.TW.map = internalMap;
