@@ -154,7 +154,7 @@ function twRenderListAndMarkers() {
 async function twRefresh() {
   const ep = TW.ep;
   const [kr, rr] = await Promise.all([
-    sb.from('kua').select('id,nama_kua,kecamatan,status').eq('status', 'aktif').order('nama_kua'),
+    sb.from('kua').select('id,nama_kua,kecamatan,status').order('nama_kua'),
     sb.from('tanah_wakaf').select('*').order('created_at', { ascending: false })
   ]);
   if (!live(ep) || ep !== EP || ep !== TW.ep) return;
@@ -167,7 +167,7 @@ async function twRefresh() {
 }
 
 function twKuaOptions(selected) {
-  return '<option value="">Pilih KUA…</option>' + TW.kuas.map(k => '<option value="' + k.id + '"' + (Number(selected) === Number(k.id) ? ' selected' : '') + '>' + esc(k.nama_kua) + '</option>').join('');
+  return '<option value="">Pilih KUA…</option>' + TW.kuas.filter(k => k.status === 'aktif' || Number(selected) === Number(k.id)).map(k => '<option value="' + k.id + '"' + (Number(selected) === Number(k.id) ? ' selected' : '') + '>' + esc(k.nama_kua) + (k.status === 'nonaktif' ? ' (Nonaktif)' : '') + '</option>').join('');
 }
 
 function twOpenForm(row = null, coords = null) {
