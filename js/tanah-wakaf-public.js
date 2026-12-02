@@ -4,26 +4,15 @@ const twPubColors = {
   Masjid: '#2563eb', Musala: '#0d9488', Pendidikan: '#7c3aed', Makam: '#64748b',
   Sosial: '#d97706', Pertanian: '#65a30d', Usaha: '#db2777', Lainnya: '#475569'
 };
-let twPub = { client: null, rows: [], map: null, markers: [], info: null, mapType: 'roadmap', q: '', category: '', selected: null };
+let twPub = { client: null, rows: [], map: null, baseLayer: null, markers: [], mapType: 'roadmap', q: '', category: '', selected: null };
 
 const twPubEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const twPubArea = n => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 const twPubPhoto = path => path ? twPub.client.storage.from('tanah-wakaf-foto').getPublicUrl(path).data.publicUrl : '';
 
-function twPubLoadMaps() {
-  if (window.google?.maps) return Promise.resolve();
-  if (!CFG.mapsKey) return Promise.reject(new Error('Peta belum dapat ditampilkan karena Google Maps API Key belum dikonfigurasi. Daftar lokasi tetap dapat dilihat.'));
-  if (window.__twPubMapPromise) return window.__twPubMapPromise;
-  window.__twPubMapPromise = new Promise((resolve, reject) => {
-    window.__twPubMapsReady = resolve;
-    const s = document.createElement('script');
-    s.async = true;
-    s.defer = true;
-    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(CFG.mapsKey) + '&callback=__twPubMapsReady&v=weekly';
-    s.onerror = () => reject(new Error('Google Maps tidak dapat dimuat. Periksa API key, billing, dan pembatasan domain.'));
-    document.head.appendChild(s);
-  });
-  return window.__twPubMapPromise;
+function twPubLoadLeaflet() {
+  if (window.L && typeof L.map === 'function') return Promise.resolve();
+  return Promise.reject(new Error('Pustaka peta Leaflet belum berhasil dimuat. Periksa koneksi internet dan CDN.'));
 }
 
 function twPubFiltered() {
@@ -79,35 +68,44 @@ function twPubOpenDetail(r) {
 }
 
 function twPubDrawMarkers() {
-  if (!twPub.map || !window.google?.maps) return;
-  twPub.markers.forEach(m => m.setMap(null));
+  if (!twPub.map || !window.L) return;
+  twPub.markers.forEach(m => m.remove());
   twPub.markers = [];
   const rows = twPubFiltered();
-  const bounds = new google.maps.LatLngBounds();
+  const bounds = L.latLngBounds([]);
   rows.forEach(r => {
-    const marker = new google.maps.Marker({
-      map: twPub.map,
-      position: { lat: Number(r.latitude), lng: Number(r.longitude) },
-      title: r.nama_lokasi,
-      icon: { path: google.maps.SymbolPath.CIRCLE, fillColor: twPubColors[r.peruntukan] || twPubColors.Lainnya,
-        fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2, scale: 8 }
-    });
-    marker.addListener('click', () => {
-      twPub.info.setContent('<div class="tw-info"><b>' + twPubEsc(r.nama_lokasi) + '</b><span>' + twPubEsc(r.peruntukan) + ' · ' + twPubArea(r.luas_m2) + ' m²</span>' +
-        '<button class="btn btn-sm btn-primary" type="button" onclick="window.twPublicSelectId(&quot;' + r.id + '&quot;)">Lihat detail</button></div>');
-      twPub.info.open({ map: twPub.map, anchor: marker });
-      twPubOpenDetail(r);
-    });
+    const marker = L.circleMarker([Number(r.latitude), Number(r.longitude)], {
+      radius: 8,
+      color: '#ffffff',
+      weight: 2,
+      fillColor: twPubColors[r.peruntukan] || twPubColors.Lainnya,
+      fillOpacity: 1
+    }).addTo(twPub.map);
+    marker.bindPopup(
+      '<div class="tw-info"><b>' + twPubEsc(r.nama_lokasi) + '</b><span>' + twPubEsc(r.peruntukan) + ' · ' + twPubArea(r.luas_m2) + ' m²</span>' +
+      '<button class="btn btn-sm btn-primary" type="button" onclick="window.twPublicSelectId(&quot;' + r.id + '&quot;)">Lihat detail</button></div>'
+    );
+    marker.on('click', () => twPubOpenDetail(r));
     twPub.markers.push(marker);
-    bounds.extend(marker.getPosition());
+    bounds.extend([Number(r.latitude), Number(r.longitude)]);
   });
-  if (rows.length > 1) twPub.map.fitBounds(bounds, 55);
-  else if (rows.length === 1) { twPub.map.setCenter(bounds.getCenter()); twPub.map.setZoom(16); }
+  if (rows.length > 1 && bounds.isValid()) twPub.map.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+  else if (rows.length === 1) twPub.map.setView([Number(rows[0].latitude), Number(rows[0].longitude)], 16);
 }
 
 function twPubMapType(type) {
   twPub.mapType = type === 'satellite' ? 'satellite' : 'roadmap';
-  if (twPub.map) twPub.map.setMapTypeId(twPub.mapType);
+  if (twPub.map) {
+    if (twPub.baseLayer) twPub.map.removeLayer(twPub.baseLayer);
+    const source = TW_PUB_TILE_SOURCE[twPub.mapType];
+    twPub.baseLayer = L.tileLayer(source.url, {
+      maxZoom: 19,
+      maxNativeZoom: source.maxNativeZoom,
+      attribution: source.attribution,
+      updateWhenIdle: true,
+      keepBuffer: 2
+    }).addTo(twPub.map);
+  }
   document.querySelectorAll('[data-tw-pub-maptype]').forEach(b => {
     const on = b.dataset.twPubMaptype === twPub.mapType;
     b.classList.toggle('active', on);
@@ -135,22 +133,20 @@ async function twPubInit() {
       const r = twPub.rows.find(x => x.id === b.dataset.twPubSelect);
       if (!r) return;
       twPubOpenDetail(r);
-      if (twPub.map) { twPub.map.panTo({ lat: Number(r.latitude), lng: Number(r.longitude) }); twPub.map.setZoom(Math.max(twPub.map.getZoom() || 12, 16)); }
+      if (twPub.map) { twPub.map.setView([Number(r.latitude), Number(r.longitude)], Math.max(twPub.map.getZoom() || 12, 16)); }
     };
     document.querySelectorAll('[data-tw-pub-maptype]').forEach(b => b.onclick = () => twPubMapType(b.dataset.twPubMaptype));
     window.twPublicSelectId = id => twPubOpenDetail(twPub.rows.find(x => x.id === id));
-    await twPubLoadMaps();
-    twPub.map = new google.maps.Map(document.getElementById('tw-pub-map'), {
-      center: { lat: -6.327, lng: 108.324 }, zoom: 10, mapTypeId: twPub.mapType,
-      mapTypeControl: false, streetViewControl: false, fullscreenControl: true, clickableIcons: false
-    });
-    twPub.info = new google.maps.InfoWindow();
-    twPubDrawMarkers();
+    await twPubLoadLeaflet();
+    const mapElement = document.getElementById('tw-pub-map');
+    mapElement.replaceChildren();
+    twPub.map = L.map(mapElement, { zoomControl: true, scrollWheelZoom: true }).setView([-6.327, 108.324], 10);
     twPubMapType(twPub.mapType);
+    twPubDrawMarkers();
   } catch (e) {
     alert.innerHTML = '<div class="alert alert-warning">' + twPubEsc(e.message || 'Peta gagal dimuat.') + '</div>';
     const map = document.getElementById('tw-pub-map');
-    if (map && !window.google?.maps) map.innerHTML = '<div class="tw-map-wait"><i class="bx bx-map-alt"></i><b>Peta belum tersedia</b><span>' + twPubEsc(e.message || '') + '</span></div>';
+    if (map && !window.L) map.innerHTML = '<div class="tw-map-wait"><i class="bx bx-map-alt"></i><b>Peta belum tersedia</b><span>' + twPubEsc(e.message || '') + '</span></div>';
   }
 }
 
