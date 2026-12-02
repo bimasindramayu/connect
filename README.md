@@ -8,7 +8,7 @@ Dokumen ini dibuat agar AI (atau developer baru) cepat paham proyek ini tanpa me
 
 ## 1. Tujuan
 Aplikasi web layanan 31 KUA (Kantor Urusan Agama) se-Kabupaten Indramayu dan Seksi Bimas Islam. Modul: **BOP** (Biaya Operasional Perkantoran, inti), **Pegawai KUA** (pendataan pegawai 31 KUA) dan **Dashboard Operator KUA**, **Jaspro Transport**, **BAST NR**,
-**Sertifikat Masjid/Musala**, **Sertifikat Arah Kiblat**, manajemen akun (tujuh peran), dan **Hak Akses Menu** (menu mana yang boleh dibuka tiap peran). Satu website, **dua backend**: Supabase (BOP + Jaspro) dan Apps Script + Spreadsheet (Sertifikat + BAST NR), supaya kuota Supabase hemat.
+**Sertifikat Masjid/Musala**, **Sertifikat Arah Kiblat**, **Pemetaan Tanah Wakaf**, manajemen akun (tujuh peran), dan **Hak Akses Menu** (menu mana yang boleh dibuka tiap peran). Satu website, **dua backend**: Supabase (BOP + Jaspro) dan Apps Script + Spreadsheet (Sertifikat + BAST NR), supaya kuota Supabase hemat.
 Nama aplikasi **BIMASATU** dipakai di tiga tempat yang **harus sama**: `CFG.nama` di `js/config.js`, `APP_NAME` di `supabase/functions/bop/index.ts`, dan `APP_NAME` di `bop.mjs` (nama folder master di Google Drive).
 
 Alur BOP: admin menetapkan **Anggaran** tahunan per KUA -> operator KUA menyusun **RPD** (rencana penarikan dana) per bulan ->
@@ -27,6 +27,7 @@ Hak itu ditegakkan **server** (RLS/trigger lewat `can_menu()`, Apps Script, Edge
 ## 2. Peta berkas (satu berkas per menu; tanpa build)
 | Berkas | Isi |
 |---|---|
+| `tanah-wakaf.html`, `js/tanah-wakaf-public.js` | Halaman peta publik read-only untuk titik tanah wakaf yang sudah dipublikasikan Admin. Bisa dibuka tanpa login. |
 | `index.html` | Kerangka: layar login, sidebar, wadah `#view` dan `#sertView`, dialog, dan **urutan pemuatan skrip**. Tidak berisi logika. |
 | `css/app.css`, `css/sertifikat.css` | Gaya dasar (di atas tema Sneat dari CDN), termasuk lapisan pop-up `#jtoast`, dan gaya khusus menu Sertifikat. |
 | `js/config.js` | `CFG` (nama, url, key, turnstile, gas, domain) dan `APP_VERSI`. **Satu-satunya berkas yang diisi per instalasi.** |
@@ -36,6 +37,7 @@ Hak itu ditegakkan **server** (RLS/trigger lewat `can_menu()`, Apps Script, Edge
 | `js/akses.js` | Halaman **Hak Akses Menu** (khusus admin): matriks peran x menu, disimpan lewat RPC `set_hak_akses()`. |
 | `js/pegawai.js` | Menu **Pegawai KUA** (`pagePegawai`): daftar, rekap per KUA, tambah/ubah/hapus, transfer antar KUA, riwayat, Excel. Juga memuat konstanta `PEG_*` dan fungsi `peg*` yang dipakai `dashboard.js`. Lihat bagian 18. |
 | `js/dashboard.js` | **Dashboard Operator KUA** (`pageDashboard`; halaman awal Operator KUA): Realisasi bulan ini, Realisasi dibanding anggaran BOP, profil KUA (Kepala KUA, alamat), statistik SDM. Dimuat setelah `pegawai.js`. Lihat bagian 18. |
+| `js/tanah-wakaf.js`, `css/tanah-wakaf.css` | **Pemetaan Tanah Wakaf**: peta internal Google Maps (Map/Satellite), input koordinat dengan klik peta, CRUD sesuai peran, unggah foto lokasi, filter, dan publikasi Admin. |
 | `js/jaspro.js` | Menu **Jaspro Transport** (`JX` = logika asli, `J`/`jp*` = tampilan + simpan). Tarif Jaspro/Transport dapat berubah menurut tanggal (`JX.tarifPada`, `settings.tarifRiwayat`). |
 | `js/bast.js` | Menu **BAST NR** (`BX` = logika asli, `B`/`bn*`/`bb*`/`bp*` = tampilan); data lewat Apps Script, arsip dokumen lewat Edge Function ke folder master (kartu migrasi arsip lama di Pengaturan BAST). |
 | `js/sertifikat.js` | Pintu masuk menu **Sertifikat**: **pemuat** modul Sertifikat (dimuat malas; data hanya diminta untuk menu yang dimiliki akun). |
@@ -420,3 +422,13 @@ Pendataan pegawai 31 KUA dan halaman awal Operator KUA. Kode: `js/pegawai.js`, `
 - **Dashboard** (`pageDashboard`; hanya Operator KUA; tanpa KUA = peringatan). Empat kartu dimuat paralel dan **masing-masing aman gagal** (`aman()`: satu bagian yang gagal, mis. tabel belum ada, tidak menggagalkan yang lain): (1) **Realisasi bulan ini**: "Sudah realisasi" (ada Realisasi berstatus menunggu/disetujui/dibayar), "Realisasi ditolak" (+ catatan verifikator), atau "Belum realisasi" (dengan keterangan "dapat dikirim mulai 10 <Bulan>" sebelum tanggal 10, "sedang ditutup oleh admin" bila `realisasi_enabled` false, atau ajakan mengisi); RPD dan Realisasi bulan ini (manual + SAKTI), nominal dibayar, tombol ke `#realisasi` bila bermenu `realisasi`. (2) **Realisasi dibanding anggaran BOP tahun ini**: total = Realisasi manual semua status + Realisasi SAKTI, persentase (`id-ID`, 1 desimal), batang progres (`role="progressbar"`; di atas 100% batang penuh berwarna bahaya dan teks "Melebihi anggaran"), anggaran (RPC `anggaran_tahun`) dan sisa, rincian per status; tanpa anggaran: peringatan, bukan persen. (3) **Profil KUA**: nama KUA, Kepala KUA (pemegang jabatan tambahan Kepala KUA, atau Plt. bila belum ada, ditandai "(Plt.)"; + NIP dan tautan WhatsApp; bila database belum diperbarui, bagian ini memuat pesan `PEG_DB_LAMA`), alamat (tombol Ubah/Isi alamat memanggil `set_alamat_kua`). (4) **Statistik SDM**: total, PNS/PPPK/PPPK PW/Honor (angka + persen + batang tipis terbagi), jabatan terbanyak (dihitung dari jabatan fungsional di kolom `jabatan`, bukan jabatan tambahan; 7 teratas + "Jabatan lain (n)"; huruf besar/kecil dan spasi diabaikan saat mengelompokkan), golongan PNS (I sampai IV).
 - **Warna**: jenis ASN memakai empat warna kategorikal tetap (`PEG_WARNA`: PNS `#2a78d6`, PPPK `#eb6834`, PPPK Paruh Waktu `#6250d6` (ungu), Honor `#1baf7a`; lolos validator jarak warna dan simulasi buta warna), hanya pada penanda kecil dan batang; teks tetap berwarna netral dan setiap angka ditulis, jadi warna bukan satu-satunya penanda. Batang progres Realisasi memakai aksen tema dan berganti ke warna bahaya di atas 100%.
 - **Id elemen**: `pg*` (Pegawai; `pgmsg` = wadah pesan, **bukan** `pmsg` yang sudah dipakai halaman Pengaturan di `js/akun.js`), `pf*` (formulir), `pt*` (transfer), `pr*` (riwayat), `d*` (dashboard). Halaman tidak memasang `$('view').onclick` permanen (pendengar basi bertahan antarhalaman): semua pendengar dipasang pada elemen di dalam halaman.
+
+
+## 19. Pemetaan Tanah Wakaf
+
+- **Menu BIMASATU > Tanah Wakaf**: Admin melihat dan mengelola seluruh data dari 31 KUA, termasuk tambah, ubah, hapus, dan publikasi. Operator KUA hanya dapat menambah dan mengubah data KUA-nya sendiri; penghapusan hanya Admin.
+- **Peta internal dan publik**: Google Maps menyediakan mode Map dan Satellite. Operator dapat klik peta untuk mengisi latitude/longitude, atau mengisi koordinat manual.
+- **Halaman publik**: tanah-wakaf.html dapat diakses tanpa login dan hanya membaca view tanah_wakaf_publik. Baris hanya muncul setelah Admin mencentang "Tampilkan pada peta publik". Nomor AIW, nomor sertifikat, dan nama nazir tidak termasuk dalam view publik.
+- **Database**: bagian 14 di bop.sql menambah tabel tanah_wakaf, RLS, trigger, bucket foto, dan view publik. Jalankan ulang seluruh bop.sql di Supabase SQL Editor sebelum menu dipakai. Penambahan menu wakaf untuk Operator KUA dilakukan satu kali dan tidak menimpa hak akses yang kemudian diubah Admin.
+- **Google Maps API Key**: isi mapsKey di js/config.js. Aktifkan Maps JavaScript API pada Google Cloud project, siapkan billing sesuai ketentuan Google, lalu batasi API key dengan HTTP referrer domain aplikasi (termasuk domain GitHub Pages bila digunakan). API key browser bukan rahasia; jangan gunakan server key.
+- **Foto**: bucket tanah-wakaf-foto hanya untuk foto kondisi/lokasi tanah, bukan dokumen legal atau data pribadi. Bucket foto bersifat publik agar foto dari titik yang dipublikasikan dapat dilihat dari halaman publik; hindari mengunggah foto yang memuat informasi pribadi.
