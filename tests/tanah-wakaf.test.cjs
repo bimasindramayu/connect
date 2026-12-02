@@ -47,7 +47,7 @@ function loadPublic() {
   const context = {
     CFG: {},
     window: {},
-    document: { addEventListener() {}, querySelectorAll: () => [] },
+    document: { addEventListener() {}, querySelectorAll: () => [], getElementById: () => null },
     supabase: {},
     L: { tileLayer: (url, options) => ({ url, options, addTo(map) { map.layers.push(this); return this; } }) }
   };
