@@ -10,7 +10,7 @@ const TW_WARNA = {
   Masjid: '#2563eb', Musala: '#0d9488', Pendidikan: '#7c3aed', Makam: '#64748b',
   Sosial: '#d97706', Pertanian: '#65a30d', Usaha: '#db2777', Lainnya: '#475569'
 };
-let TW = { rows: [], kuas: [], map: null, markers: [], info: null, mapType: 'roadmap', filter: { q: '', kategori: '', sertifikat: '' }, ep: 0 };
+let TW = { rows: [], kuas: [], map: null, markers: [], info: null, mapType: 'roadmap', filter: { q: '', kategori: '', sertifikat: '', kua: '' }, ep: 0 };
 
 const twIsAdmin = () => me?.role === 'admin';
 const twCanManage = () => twIsAdmin() || me?.role === 'operator';
@@ -77,7 +77,8 @@ function twVisibleRows() {
     const text = [r.nama_lokasi, r.alamat, r.desa, r.kecamatan, twKuaName(r.kua_id), r.peruntukan, r.nama_nazir].join(' ').toLocaleLowerCase('id-ID');
     return (!q || text.includes(q)) &&
       (!TW.filter.kategori || r.peruntukan === TW.filter.kategori) &&
-      (!TW.filter.sertifikat || r.status_sertifikat === TW.filter.sertifikat);
+      (!TW.filter.sertifikat || r.status_sertifikat === TW.filter.sertifikat) &&
+      (!TW.filter.kua || Number(r.kua_id) === Number(TW.filter.kua));
   });
 }
 
@@ -106,6 +107,7 @@ function twDrawList() {
   el.innerHTML = rows.map(r => '<button type="button" class="tw-list-item' + (TW.selected === r.id ? ' selected' : '') + '" data-tw-select="' + r.id + '">' +
     '<span class="tw-dot" style="--tw-dot:' + (TW_WARNA[r.peruntukan] || TW_WARNA.Lainnya) + '"></span>' +
     '<span class="tw-list-copy"><b>' + esc(r.nama_lokasi) + '</b><small>' + esc(r.desa || '-') + ', ' + esc(r.kecamatan || '-') + '</small>' +
+    (twIsAdmin() ? '<span class="tw-list-meta">' + esc(twKuaName(r.kua_id)) + '</span>' : '') +
     '<span class="tw-list-meta">' + esc(r.peruntukan) + ' · ' + twArea(r.luas_m2) + ' m²</span></span>' +
     (r.is_published ? '<span class="tw-published-dot" title="Dipublikasikan"><i class="bx bx-globe"></i></span>' : '') +
     '</button>').join('');
@@ -347,7 +349,8 @@ async function pageTanahWakaf() {
     '<div class="tw-panel-title"><div><b>Daftar lokasi</b><small id="tw-result-count">Memuat…</small></div><button class="btn btn-sm btn-icon btn-outline-secondary" id="tw-refresh" title="Muat ulang data"><i class="bx bx-refresh"></i></button></div>' +
     '<div class="tw-filters"><input id="tw-search" class="form-control" type="search" placeholder="Cari nama, desa, kecamatan…">' +
     '<select id="tw-filter-cat" class="form-select"><option value="">Semua peruntukan</option>' + TW_KATEGORI.map(x => '<option>' + x + '</option>').join('') + '</select>' +
-    '<select id="tw-filter-cert" class="form-select"><option value="">Semua status sertifikat</option>' + TW_SERTIFIKAT.map(x => '<option>' + x + '</option>').join('') + '</select></div>' +
+    '<select id="tw-filter-cert" class="form-select"><option value="">Semua status sertifikat</option>' + TW_SERTIFIKAT.map(x => '<option>' + x + '</option>').join('') + '</select>' +
+    (twIsAdmin() ? '<select id="tw-filter-kua" class="form-select"><option value="">Semua KUA</option></select>' : '') + '</div>' +
     '<div id="tw-list" class="tw-list"><div class="tw-loading"><span class="spinner-border spinner-border-sm"></span> Memuat data lokasi…</div></div>' +
     '<div class="tw-side-foot"><i class="bx bx-info-circle"></i> Klik peta untuk menentukan koordinat titik baru.</div></aside>' +
     '<section class="tw-map-panel"><div class="tw-map-toolbar"><div><b>Peta Kabupaten Indramayu</b><small>Pin berwarna menunjukkan peruntukan tanah wakaf</small></div>' +
@@ -366,6 +369,10 @@ async function pageTanahWakaf() {
   $('tw-search').oninput = e => { TW.filter.q = e.target.value; twRenderListAndMarkers(); };
   $('tw-filter-cat').onchange = e => { TW.filter.kategori = e.target.value; twRenderListAndMarkers(); };
   $('tw-filter-cert').onchange = e => { TW.filter.sertifikat = e.target.value; twRenderListAndMarkers(); };
+  if (twIsAdmin()) {
+    $('tw-filter-kua').innerHTML = '<option value="">Semua KUA</option>' + TW.kuas.map(k => '<option value="' + k.id + '">' + esc(k.nama_kua) + '</option>').join('');
+    $('tw-filter-kua').onchange = e => { TW.filter.kua = e.target.value; twRenderListAndMarkers(); };
+  }
   $('tw-list').onclick = e => {
     const b = e.target.closest('[data-tw-select]');
     if (!b) return;
