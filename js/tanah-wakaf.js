@@ -303,7 +303,7 @@ function twOpenDetail(row) {
     '<button class="btn btn-outline-secondary btn-sm" type="button" data-tw-copy="' + row.id + '"><i class="bx bx-copy me-1"></i>Salin koordinat</button></div>' +
     '<div class="d-flex flex-wrap justify-content-end gap-2 mt-4">' +
     '<button type="button" class="btn btn-outline-secondary" data-x>Tutup</button>' +
-    (twCanManage() ? '<button type="button" class="btn btn-primary" data-tw-edit="' + row.id + '"><i class="bx bx-edit me-1"></i>Edit</button>' : '') +
+    ((twIsAdmin() || (me?.role === 'operator' && !row.is_published)) ? '<button type="button" class="btn btn-primary" data-tw-edit="' + row.id + '"><i class="bx bx-edit me-1"></i>Edit</button>' : '') +
     (twIsAdmin() ? '<button type="button" class="btn btn-outline-danger" data-tw-delete="' + row.id + '"><i class="bx bx-trash me-1"></i>Hapus</button>' : '') +
     '</div></div>';
   jpDlg(detail, d => {
