@@ -1693,7 +1693,7 @@ create trigger tanah_wakaf_guard_trg before insert or update on public.tanah_wak
   for each row execute function public.tanah_wakaf_guard();
 
 grant select, insert, update, delete on public.tanah_wakaf to authenticated;
-grant select on public.tanah_wakaf to anon;
+revoke all on public.tanah_wakaf from anon, public;
 
 -- Bucket foto publik hanya untuk foto lokasi, bukan dokumen legal/identitas pribadi.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -1734,7 +1734,7 @@ create policy tanah_wakaf_foto_delete on storage.objects
   );
 
 -- View publik sengaja tidak menyertakan nomor AIW, nomor sertifikat, atau nama nazir.
-create or replace view public.tanah_wakaf_publik with (security_invoker = true) as
+create or replace view public.tanah_wakaf_publik with (security_barrier = true, security_invoker = false) as
 select id, nama_lokasi, peruntukan, luas_m2, alamat, desa, kecamatan, status_sertifikat,
        latitude, longitude, deskripsi, foto_path
   from public.tanah_wakaf
