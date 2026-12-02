@@ -133,7 +133,7 @@ function twDrawMarkers() {
     });
     marker.addListener('click', () => {
       const html = '<div class="tw-info"><b>' + esc(r.nama_lokasi) + '</b><span>' + esc(r.peruntukan) + ' · ' + twArea(r.luas_m2) + ' m²</span>' +
-        '<button class="btn btn-sm btn-primary" type="button" onclick="window.twDetailById(\\'' + r.id + '\\')">Lihat detail</button></div>';
+        '<button class="btn btn-sm btn-primary" type="button" onclick="window.twDetailById(&quot;' + r.id + '&quot;)">Lihat detail</button></div>';
       TW.info.setContent(html);
       TW.info.open({ map: TW.map, anchor: marker });
       TW.selected = r.id;
