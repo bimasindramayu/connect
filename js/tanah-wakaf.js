@@ -10,7 +10,7 @@ const TW_WARNA = {
   Masjid: '#2563eb', Musala: '#0d9488', Pendidikan: '#7c3aed', Makam: '#64748b',
   Sosial: '#d97706', Pertanian: '#65a30d', Usaha: '#db2777', Lainnya: '#475569'
 };
-let TW = { rows: [], kuas: [], map: null, markers: [], info: null, mapType: 'roadmap', filter: { q: '', kategori: '', sertifikat: '', kua: '' }, ep: 0 };
+let TW = { rows: [], kuas: [], map: null, baseLayer: null, markers: [], mapType: 'roadmap', filter: { q: '', kategori: '', sertifikat: '', kua: '' }, ep: 0 };
 
 const twIsAdmin = () => me?.role === 'admin';
 const twCanManage = () => twIsAdmin() || me?.role === 'operator';
@@ -24,46 +24,52 @@ const twDate = v => v ? new Date(v + (String(v).length === 10 ? 'T00:00:00' : ''
 const twMoney = n => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
 const twCanPublish = () => twIsAdmin();
 
-function twLoadGoogleMaps() {
-  if (window.google?.maps) return Promise.resolve();
-  if (!CFG.mapsKey) return Promise.reject(new Error('Google Maps API Key belum diisi. Isi CFG.mapsKey di js/config.js, lalu aktifkan Maps JavaScript API pada Google Cloud Console.'));
-  if (window.__twGoogleMapsPromise) return window.__twGoogleMapsPromise;
-  window.__twGoogleMapsPromise = new Promise((resolve, reject) => {
-    const old = document.querySelector('script[data-tw-google-maps]');
-    if (old) { old.addEventListener('load', resolve, { once: true }); old.addEventListener('error', () => reject(new Error('Google Maps gagal dimuat. Periksa API key dan pembatasan domain.')), { once: true }); return; }
-    window.__twGoogleMapsReady = resolve;
-    const s = document.createElement('script');
-    s.dataset.twGoogleMaps = '1';
-    s.async = true;
-    s.defer = true;
-    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(CFG.mapsKey) + '&callback=__twGoogleMapsReady&v=weekly';
-    s.onerror = () => reject(new Error('Google Maps gagal dimuat. Periksa API key dan pembatasan domain.'));
-    document.head.appendChild(s);
-  });
-  return window.__twGoogleMapsPromise;
+const TW_TILE_SOURCE = {
+  roadmap: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    maxNativeZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+  },
+  satellite: {
+    url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',
+    maxNativeZoom: 14,
+    attribution: '<a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)'
+  }
+};
+
+function twLoadLeaflet() {
+  if (window.L && typeof L.map === 'function') return Promise.resolve();
+  return Promise.reject(new Error('Pustaka peta Leaflet belum berhasil dimuat. Periksa koneksi internet dan CDN.'));
 }
 
 function twMapOptions(element, publicMode = false) {
-  TW.map = new google.maps.Map(element, {
-    center: { lat: -6.327, lng: 108.324 },
+  element.replaceChildren();
+  TW.map = L.map(element, {
+    center: [-6.327, 108.324],
     zoom: 10,
-    mapTypeId: TW.mapType,
-    mapTypeControl: false,
-    streetViewControl: false,
-    fullscreenControl: true,
-    clickableIcons: false,
-    gestureHandling: 'greedy'
+    zoomControl: true,
+    scrollWheelZoom: true
   });
-  TW.info = new google.maps.InfoWindow();
   if (!publicMode && twCanManage()) {
-    TW.map.addListener('click', e => twOpenForm(null, { lat: e.latLng.lat(), lng: e.latLng.lng() }));
+    TW.map.on('click', e => twOpenForm(null, { lat: e.latlng.lat, lng: e.latlng.lng }));
   }
+  twSetMapType(TW.mapType);
   twDrawMarkers();
 }
 
 function twSetMapType(type) {
   TW.mapType = type === 'satellite' ? 'satellite' : 'roadmap';
-  if (TW.map) TW.map.setMapTypeId(TW.mapType);
+  if (TW.map) {
+    if (TW.baseLayer) TW.map.removeLayer(TW.baseLayer);
+    const source = TW_TILE_SOURCE[TW.mapType];
+    TW.baseLayer = L.tileLayer(source.url, {
+      maxZoom: 19,
+      maxNativeZoom: source.maxNativeZoom,
+      attribution: source.attribution,
+      updateWhenIdle: true,
+      keepBuffer: 2
+    }).addTo(TW.map);
+  }
   document.querySelectorAll('[data-tw-maptype]').forEach(b => {
     const on = b.dataset.twMaptype === TW.mapType;
     b.classList.toggle('active', on);
@@ -114,38 +120,32 @@ function twDrawList() {
 }
 
 function twDrawMarkers() {
-  if (!TW.map || !window.google?.maps) return;
-  TW.markers.forEach(m => m.setMap(null));
+  if (!TW.map || !window.L) return;
+  TW.markers.forEach(m => m.remove());
   TW.markers = [];
   const rows = twVisibleRows();
-  const bounds = new google.maps.LatLngBounds();
+  const bounds = L.latLngBounds([]);
   rows.forEach(r => {
-    const marker = new google.maps.Marker({
-      map: TW.map,
-      position: { lat: Number(r.latitude), lng: Number(r.longitude) },
-      title: r.nama_lokasi,
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        fillColor: TW_WARNA[r.peruntukan] || TW_WARNA.Lainnya,
-        fillOpacity: 1,
-        strokeColor: '#ffffff',
-        strokeWeight: 2,
-        scale: 8
-      }
-    });
-    marker.addListener('click', () => {
-      const html = '<div class="tw-info"><b>' + esc(r.nama_lokasi) + '</b><span>' + esc(r.peruntukan) + ' · ' + twArea(r.luas_m2) + ' m²</span>' +
-        '<button class="btn btn-sm btn-primary" type="button" onclick="window.twDetailById(&quot;' + r.id + '&quot;)">Lihat detail</button></div>';
-      TW.info.setContent(html);
-      TW.info.open({ map: TW.map, anchor: marker });
+    const marker = L.circleMarker([Number(r.latitude), Number(r.longitude)], {
+      radius: 8,
+      color: '#ffffff',
+      weight: 2,
+      fillColor: TW_WARNA[r.peruntukan] || TW_WARNA.Lainnya,
+      fillOpacity: 1
+    }).addTo(TW.map);
+    marker.bindPopup(
+      '<div class="tw-info"><b>' + esc(r.nama_lokasi) + '</b><span>' + esc(r.peruntukan) + ' · ' + twArea(r.luas_m2) + ' m²</span>' +
+      '<button class="btn btn-sm btn-primary" type="button" onclick="window.twDetailById(&quot;' + r.id + '&quot;)">Lihat detail</button></div>'
+    );
+    marker.on('click', () => {
       TW.selected = r.id;
       twDrawList();
     });
     TW.markers.push(marker);
-    bounds.extend(marker.getPosition());
+    bounds.extend([Number(r.latitude), Number(r.longitude)]);
   });
-  if (rows.length > 1) TW.map.fitBounds(bounds, 55);
-  else if (rows.length === 1) { TW.map.setCenter(bounds.getCenter()); TW.map.setZoom(16); }
+  if (rows.length > 1 && bounds.isValid()) TW.map.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+  else if (rows.length === 1) TW.map.setView([Number(rows[0].latitude), Number(rows[0].longitude)], 16);
 }
 
 function twRenderListAndMarkers() {
@@ -292,7 +292,7 @@ function twOpenForm(row = null, coords = null) {
 function twOpenDetail(row) {
   if (!row) return;
   const photo = row.foto_path ? '<img class="tw-detail-photo" src="' + esc(twPhotoUrl(row.foto_path)) + '" alt="Foto lokasi tanah wakaf">' : '';
-  const mapsUrl = 'https://www.google.com/maps?q=' + encodeURIComponent(row.latitude + ',' + row.longitude);
+  const mapsUrl = 'https://www.openstreetmap.org/?mlat=' + encodeURIComponent(row.latitude) + '&mlon=' + encodeURIComponent(row.longitude) + '#map=18/' + encodeURIComponent(row.latitude) + '/' + encodeURIComponent(row.longitude);
   const detail = '<div class="tw-detail">' +
     '<div class="tw-detail-head"><div><span class="tw-eyebrow">' + esc(row.peruntukan) + '</span><h4>' + esc(row.nama_lokasi) + '</h4><p>' + esc(row.alamat || row.desa || '-') + '</p></div>' +
     '<span class="tw-state ' + (row.is_published ? 'published' : 'private') + '">' + (row.is_published ? 'Publik' : 'Internal') + '</span></div>' +
@@ -380,7 +380,7 @@ async function pageTanahWakaf() {
     if (!r) return;
     TW.selected = r.id;
     twRenderListAndMarkers();
-    if (TW.map) { TW.map.panTo({ lat: Number(r.latitude), lng: Number(r.longitude) }); TW.map.setZoom(Math.max(TW.map.getZoom() || 12, 16)); }
+    if (TW.map) TW.map.setView([Number(r.latitude), Number(r.longitude)], Math.max(TW.map.getZoom() || 12, 16));
     twOpenDetail(r);
   };
   document.querySelectorAll('[data-tw-maptype]').forEach(b => b.onclick = () => twSetMapType(b.dataset.twMaptype));
@@ -388,13 +388,13 @@ async function pageTanahWakaf() {
   try {
     await twRefresh();
     if (!live(TW.ep) || TW.ep !== EP) return;
-    await twLoadGoogleMaps();
+    await twLoadLeaflet();
     if (!live(TW.ep) || TW.ep !== EP) return;
     twMapOptions($('tw-map'));
     twSetMapType(TW.mapType);
   } catch (e) {
     const msg = e.message || 'Gagal menyiapkan halaman Tanah Wakaf.';
-    $('tw-alert').innerHTML = note(msg + (msg.includes('API Key') ? ' Halaman daftar data tetap dapat digunakan.' : ''), 'warning');
+    $('tw-alert').innerHTML = note(msg + (msg.includes('Leaflet') ? ' Halaman daftar data tetap dapat digunakan.' : ''), 'warning');
     $('tw-map').innerHTML = '<div class="tw-map-wait"><i class="bx bx-map-alt"></i><b>Peta belum tersedia</b><span>' + esc(msg) + '</span></div>';
   }
 }
