@@ -175,10 +175,9 @@ test('akses publik hanya melalui view aman dan tidak membaca tabel internal seca
   assert.match(publicHtml, /PETA TANAH WAKAF/);
 });
 
-test('Google Maps API key diambil dari konfigurasi dan menu publik tersedia dari login', () => {
-  assert.match(read('js/config.js'), /mapsKey:\s*''/);
-  assert.match(internalSource, /CFG\.mapsKey/);
-  assert.match(publicSource, /CFG\.mapsKey/);
+test('peta publik tidak memerlukan API key dan tautan tersedia dari login', () => {
+  assert.doesNotMatch(read('js/config.js'), /mapsKey/);
+  assert.doesNotMatch(internalSource + publicSource, /CFG\.mapsKey/);
   assert.match(html, /href="tanah-wakaf\.html"/);
   assert.match(html, /src="js\/tanah-wakaf\.js/);
 });
