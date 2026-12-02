@@ -195,7 +195,7 @@ create trigger profiles_admin_guard before update of role on public.profiles
 -- mengelola pegawai KUA-nya sendiri; peran lain yang diberi menu ini oleh admin hanya MELIHAT pegawai semua KUA (bagian 13).
 create or replace function public.menu_keys() returns text[] language sql immutable as $$
   select array['dashboard','pegawai','bop','anggaran','rpd','realisasi','verifikasi','metode','sakti','config','impor','laporan',
-               'bast','bast-buat','bast-pegawai','bast-setting','sert-masjid','sert-kiblat','sert-pengaturan','jaspro','bmn','akses','barjas'];
+               'bast','bast-buat','bast-pegawai','bast-setting','sert-masjid','sert-kiblat','sert-pengaturan','jaspro','bmn','akses','barjas','wakaf'];
 $$;
 
 create or replace function public.peran_label(p_role text) returns text language sql immutable as $$
@@ -280,6 +280,8 @@ begin
         raise exception 'Menu realisasi hanya untuk Operator KUA (mengisi Realisasi KUA sendiri).'; end if;
       if r <> 'operator' and m = 'dashboard' then
         raise exception 'Menu dashboard hanya untuk Operator KUA (ringkasan KUA-nya sendiri).'; end if;
+      if r <> 'operator' and m = 'wakaf' then
+        raise exception 'Menu wakaf hanya untuk Admin dan Operator KUA.'; end if;
     end loop;
     delete from public.hak_akses where role = r;
     insert into public.hak_akses (role, menu, updated_by) select r, x, auth.uid() from unnest(menus) x;
@@ -1566,4 +1568,181 @@ begin
     end;
   end loop;
   insert into public.config (key, value) values ('pegawai_tambahan_awal', 'true') on conflict (key) do nothing;
+end $$;
+
+
+-- 14) PEMETAAN TANAH WAKAF ----------------------------------------------------------------
+-- Operator KUA hanya mengelola data KUA-nya sendiri. Admin mengelola seluruh KUA.
+-- Data publik hanya berasal dari baris yang secara eksplisit dipublikasikan Admin.
+create table if not exists public.tanah_wakaf (
+  id uuid primary key default gen_random_uuid(),
+  kua_id int not null references public.kua(id),
+  nama_lokasi text not null check (length(btrim(nama_lokasi)) between 2 and 160),
+  peruntukan text not null check (peruntukan in ('Masjid','Musala','Pendidikan','Makam','Sosial','Pertanian','Usaha','Lainnya')),
+  luas_m2 numeric(14,2) check (luas_m2 is null or luas_m2 >= 0),
+  alamat text,
+  desa text,
+  kecamatan text not null,
+  nama_nazir text,
+  nomor_aiw text,
+  tanggal_aiw date,
+  status_sertifikat text not null default 'Belum Diketahui'
+    check (status_sertifikat in ('Sudah Bersertifikat','Proses Sertifikasi','Belum Bersertifikat','Belum Diketahui')),
+  nomor_sertifikat text,
+  latitude double precision not null check (latitude between -90 and 90),
+  longitude double precision not null check (longitude between -180 and 180),
+  deskripsi text,
+  foto_path text,
+  is_published boolean not null default false,
+  published_by uuid references auth.users(id) on delete set null,
+  published_at timestamptz,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists tanah_wakaf_kua_idx on public.tanah_wakaf(kua_id, created_at desc);
+create index if not exists tanah_wakaf_public_idx on public.tanah_wakaf(kecamatan, peruntukan) where is_published;
+
+alter table public.tanah_wakaf enable row level security;
+drop policy if exists tanah_wakaf_anon_public_read on public.tanah_wakaf;
+create policy tanah_wakaf_anon_public_read on public.tanah_wakaf
+  for select to anon using (is_published = true);
+drop policy if exists tanah_wakaf_authenticated_read on public.tanah_wakaf;
+create policy tanah_wakaf_authenticated_read on public.tanah_wakaf
+  for select to authenticated using (
+    public.is_admin() or (
+      kua_id = public.my_kua()
+      and public.can_menu('wakaf')
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
+    )
+  );
+drop policy if exists tanah_wakaf_insert on public.tanah_wakaf;
+create policy tanah_wakaf_insert on public.tanah_wakaf
+  for insert to authenticated with check (
+    public.is_admin() or (
+      kua_id = public.my_kua()
+      and public.can_menu('wakaf')
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
+    )
+  );
+drop policy if exists tanah_wakaf_update on public.tanah_wakaf;
+create policy tanah_wakaf_update on public.tanah_wakaf
+  for update to authenticated using (
+    public.is_admin() or (
+      kua_id = public.my_kua()
+      and public.can_menu('wakaf')
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
+    )
+  ) with check (
+    public.is_admin() or (
+      kua_id = public.my_kua()
+      and public.can_menu('wakaf')
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
+    )
+  );
+drop policy if exists tanah_wakaf_admin_delete on public.tanah_wakaf;
+create policy tanah_wakaf_admin_delete on public.tanah_wakaf
+  for delete to authenticated using (public.is_admin());
+
+create or replace function public.tanah_wakaf_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'Sesi login diperlukan untuk mengelola data tanah wakaf.'; end if;
+  if new.nama_lokasi is null or length(btrim(new.nama_lokasi)) < 2 then raise exception 'Nama lokasi tanah wakaf wajib diisi.'; end if;
+  if new.kecamatan is null or length(btrim(new.kecamatan)) = 0 then raise exception 'Kecamatan wajib diisi.'; end if;
+  new.nama_lokasi := btrim(new.nama_lokasi);
+  new.kecamatan := btrim(new.kecamatan);
+  if tg_op = 'INSERT' then
+    if not public.is_admin() then
+      if new.kua_id is distinct from public.my_kua() then raise exception 'Operator KUA hanya dapat menambahkan data untuk KUA sendiri.'; end if;
+      new.is_published := false;
+      new.published_by := null;
+      new.published_at := null;
+    elsif new.is_published then
+      new.published_by := auth.uid();
+      new.published_at := now();
+    else
+      new.published_by := null;
+      new.published_at := null;
+    end if;
+    new.created_by := auth.uid();
+    new.created_at := now();
+  else
+    if not public.is_admin() then
+      if new.kua_id is distinct from old.kua_id then raise exception 'Operator KUA tidak dapat memindahkan data ke KUA lain.'; end if;
+      if new.is_published is distinct from old.is_published then raise exception 'Hanya Admin yang dapat memublikasikan data tanah wakaf.'; end if;
+      new.published_by := old.published_by;
+      new.published_at := old.published_at;
+    elsif new.is_published is distinct from old.is_published then
+      if new.is_published then
+        new.published_by := auth.uid();
+        new.published_at := now();
+      else
+        new.published_by := null;
+        new.published_at := null;
+      end if;
+    end if;
+    new.created_by := old.created_by;
+    new.created_at := old.created_at;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists tanah_wakaf_guard_trg on public.tanah_wakaf;
+create trigger tanah_wakaf_guard_trg before insert or update on public.tanah_wakaf
+  for each row execute function public.tanah_wakaf_guard();
+
+grant select, insert, update, delete on public.tanah_wakaf to authenticated;
+grant select on public.tanah_wakaf to anon;
+
+-- Bucket foto publik hanya untuk foto lokasi, bukan dokumen legal/identitas pribadi.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('tanah-wakaf-foto','tanah-wakaf-foto',true,5242880,array['image/jpeg','image/png','image/webp'])
+on conflict (id) do update set public = true, file_size_limit = 5242880,
+  allowed_mime_types = array['image/jpeg','image/png','image/webp'];
+drop policy if exists tanah_wakaf_foto_insert on storage.objects;
+create policy tanah_wakaf_foto_insert on storage.objects
+  for insert to authenticated with check (
+    bucket_id = 'tanah-wakaf-foto' and (
+      public.is_admin() or (
+        (storage.foldername(name))[1] = public.my_kua()::text
+        and public.can_menu('wakaf')
+        and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
+      )
+    )
+  );
+drop policy if exists tanah_wakaf_foto_update on storage.objects;
+create policy tanah_wakaf_foto_update on storage.objects
+  for update to authenticated using (
+    bucket_id = 'tanah-wakaf-foto' and (
+      public.is_admin() or (storage.foldername(name))[1] = public.my_kua()::text
+    )
+  ) with check (
+    bucket_id = 'tanah-wakaf-foto' and (
+      public.is_admin() or (storage.foldername(name))[1] = public.my_kua()::text
+    )
+  );
+drop policy if exists tanah_wakaf_foto_delete on storage.objects;
+create policy tanah_wakaf_foto_delete on storage.objects
+  for delete to authenticated using (
+    bucket_id = 'tanah-wakaf-foto' and (
+      public.is_admin() or (storage.foldername(name))[1] = public.my_kua()::text
+    )
+  );
+
+-- View publik sengaja tidak menyertakan nomor AIW, nomor sertifikat, atau nama nazir.
+create or replace view public.tanah_wakaf_publik with (security_invoker = true) as
+select id, nama_lokasi, peruntukan, luas_m2, alamat, desa, kecamatan, status_sertifikat,
+       latitude, longitude, deskripsi, foto_path
+  from public.tanah_wakaf
+ where is_published = true;
+grant select on public.tanah_wakaf_publik to anon, authenticated;
+
+-- Operator KUA mendapat menu baru satu kali; perubahan hak akses yang sudah dibuat Admin tidak ditimpa saat SQL dijalankan ulang.
+do $$
+begin
+  if not exists (select 1 from public.config where key = 'hak_akses_tanah_wakaf_awal') then
+    insert into public.hak_akses (role, menu) values ('operator','wakaf') on conflict do nothing;
+    insert into public.config (key, value) values ('hak_akses_tanah_wakaf_awal', 'true') on conflict (key) do nothing;
+  end if;
 end $$;
