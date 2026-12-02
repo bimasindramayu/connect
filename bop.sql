@@ -1715,18 +1715,21 @@ drop policy if exists tanah_wakaf_foto_update on storage.objects;
 create policy tanah_wakaf_foto_update on storage.objects
   for update to authenticated using (
     bucket_id = 'tanah-wakaf-foto' and (
-      public.is_admin() or (storage.foldername(name))[1] = public.my_kua()::text
+      public.is_admin() or ((storage.foldername(name))[1] = public.my_kua()::text and public.can_menu('wakaf')
+        and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator'))
     )
   ) with check (
     bucket_id = 'tanah-wakaf-foto' and (
-      public.is_admin() or (storage.foldername(name))[1] = public.my_kua()::text
+      public.is_admin() or ((storage.foldername(name))[1] = public.my_kua()::text and public.can_menu('wakaf')
+        and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator'))
     )
   );
 drop policy if exists tanah_wakaf_foto_delete on storage.objects;
 create policy tanah_wakaf_foto_delete on storage.objects
   for delete to authenticated using (
     bucket_id = 'tanah-wakaf-foto' and (
-      public.is_admin() or (storage.foldername(name))[1] = public.my_kua()::text
+      public.is_admin() or ((storage.foldername(name))[1] = public.my_kua()::text and public.can_menu('wakaf')
+        and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator'))
     )
   );
 
