@@ -6,6 +6,19 @@ const twPubColors = {
 };
 let twPub = { client: null, rows: [], map: null, baseLayer: null, markers: [], mapType: 'roadmap', q: '', category: '', selected: null };
 
+const TW_PUB_TILE_SOURCE = {
+  roadmap: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    maxNativeZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+  },
+  satellite: {
+    url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',
+    maxNativeZoom: 14,
+    attribution: '<a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)'
+  }
+};
+
 const twPubEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const twPubArea = n => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 const twPubPhoto = path => path ? twPub.client.storage.from('tanah-wakaf-foto').getPublicUrl(path).data.publicUrl : '';
