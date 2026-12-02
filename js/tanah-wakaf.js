@@ -301,7 +301,7 @@ function twOpenDetail(row) {
     [['KUA', twKuaName(row.kua_id)], ['Desa / Kelurahan', row.desa || '-'], ['Kecamatan', row.kecamatan || '-'], ['Luas tanah', twArea(row.luas_m2) + ' m²'], ['Status sertifikat', row.status_sertifikat || '-'], ['Nomor sertifikat', row.nomor_sertifikat || '-'], ['Nomor AIW / APAIW', row.nomor_aiw || '-'], ['Tanggal AIW / APAIW', twDate(row.tanggal_aiw)], ['Nazir / lembaga', row.nama_nazir || '-'], ['Latitude', row.latitude], ['Longitude', row.longitude], ['Diperbarui', twDate(row.updated_at?.slice(0, 10))]].
     map(x => '<div><small>' + esc(x[0]) + '</small><b>' + esc(x[1]) + '</b></div>').join('') +
     '</div>' + (row.deskripsi ? '<div class="tw-detail-description"><small>Keterangan</small><p>' + esc(row.deskripsi) + '</p></div>' : '') +
-    '<div class="d-flex flex-wrap gap-2 mt-3"><a class="btn btn-outline-primary btn-sm" href="' + mapsUrl + '" target="_blank" rel="noopener"> <i class="bx bx-map-alt me-1"></i>Buka di Google Maps</a>' +
+    '<div class="d-flex flex-wrap gap-2 mt-3"><a class="btn btn-outline-primary btn-sm" href="' + mapsUrl + '" target="_blank" rel="noopener"> <i class="bx bx-map-alt me-1"></i>Buka di OpenStreetMap</a>' +
     '<button class="btn btn-outline-secondary btn-sm" type="button" data-tw-copy="' + row.id + '"><i class="bx bx-copy me-1"></i>Salin koordinat</button></div>' +
     '<div class="d-flex flex-wrap justify-content-end gap-2 mt-4">' +
     '<button type="button" class="btn btn-outline-secondary" data-x>Tutup</button>' +
