@@ -12,7 +12,6 @@ const CFG = {
   turnstile: '0x4AAAAAAFKG36vwdFMGZBiz',               // Cloudflare Turnstile > Site Key (Secret Key-nya dipasang di Supabase, bukan di sini)
   gas: 'https://script.google.com/macros/s/AKfycbzD36oRsvupE23S5MVbpl179Npwjuv8iyWTMyEyykAOfMTvgzpEOaPrUUWrK8GhynaY5Q/exec',                                           // URL Web App Apps Script (Sertifikat dan BAST NR): Deploy > New deployment > Web app. Kosong = menu tersebut belum aktif
   domain: 'domainanda.com',                            // domain email di balik username (pengguna tidak pernah mengetiknya); HARUS sama dengan EMAIL_DOMAIN di .env
-  mapsKey: ''                                           // Google Maps JavaScript API key; batasi dengan HTTP referrer domain aplikasi
 };
 
 // Nomor versi untuk pembusukan cache. Naikkan setiap kali berkas diperbarui: jalankan  node bump-versi.mjs
