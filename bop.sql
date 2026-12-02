@@ -1630,12 +1630,14 @@ create policy tanah_wakaf_update on public.tanah_wakaf
   for update to authenticated using (
     public.is_admin() or (
       kua_id = public.my_kua()
+      and is_published = false
       and public.can_menu('wakaf')
       and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
     )
   ) with check (
     public.is_admin() or (
       kua_id = public.my_kua()
+      and is_published = false
       and public.can_menu('wakaf')
       and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'operator')
     )
