@@ -94,7 +94,9 @@ test('KUA nonaktif tetap tersedia untuk mengedit data lama, tetapi tidak untuk e
   assert.doesNotMatch(app.twKuaOptions(''), /KUA Kec\. Lohbener/);
 });
 
-test('peta internal dan publik mendukung Map serta Satellite', () => {
+test('peta internal dan publik menyediakan pilihan Map serta Satellite', () => {
+  assert.match(internalSource, /data-tw-maptype=\\"satellite\\"/);
+  assert.match(publicHtml, /data-tw-pub-maptype=\\"satellite\\"/);
   const app = loadInternal();
   let internalType = '';
   app.TW.map = { setMapTypeId: value => { internalType = value; } };
