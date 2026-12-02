@@ -119,6 +119,10 @@ function twPubMapType(type) {
       keepBuffer: 2
     }).addTo(twPub.map);
   }
+  const sourceNote = document.getElementById('tw-pub-map-source-note');
+  if (sourceNote) sourceNote.textContent = twPub.mapType === 'satellite'
+    ? 'Citra satelit Sentinel-2 tahun 2016 · resolusi sekitar 10 m'
+    : 'Peta jalan OpenStreetMap';
   document.querySelectorAll('[data-tw-pub-maptype]').forEach(b => {
     const on = b.dataset.twPubMaptype === twPub.mapType;
     b.classList.toggle('active', on);
