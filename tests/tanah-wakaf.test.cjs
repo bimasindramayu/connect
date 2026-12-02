@@ -80,7 +80,10 @@ test('filter daftar internal bekerja berdasarkan teks dan kategori', () => {
   app.TW.filter.q = 'karanganyar';
   assert.deepEqual(Array.from(app.twVisibleRows(), row => row.id), ['a']);
 
-  app.TW.filter = { q: '', kategori: 'Musala', sertifikat: '' };
+  app.TW.filter = { q: '', kategori: 'Musala', sertifikat: '', kua: '' };
+  assert.deepEqual(Array.from(app.twVisibleRows(), row => row.id), ['b']);
+
+  app.TW.filter = { q: '', kategori: '', sertifikat: '', kua: '2' };
   assert.deepEqual(Array.from(app.twVisibleRows(), row => row.id), ['b']);
 });
 
@@ -145,6 +148,8 @@ test('RLS membatasi Operator pada KUA sendiri dan penghapusan hanya untuk Admin'
   assert.match(sql, /create policy tanah_wakaf_admin_delete[\s\S]*?for delete to authenticated using \(public\.is_admin\(\)\)/);
   assert.match(sql, /new\.kua_id is distinct from old\.kua_id/);
   assert.match(sql, /new\.is_published is distinct from old\.is_published/);
+  assert.match(sql, /create policy tanah_wakaf_update[\s\S]*?is_published = false/);
+  assert.match(internalSource, /me\?\.role === 'operator' && !row\.is_published/);
 });
 
 test('akses publik hanya melalui view aman dan tidak membaca tabel internal secara langsung', () => {
