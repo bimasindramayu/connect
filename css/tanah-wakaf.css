@@ -126,3 +126,9 @@
  .tw-public-top>.btn{white-space:nowrap}
  .tw-public-content{padding-top:.9rem}
 }
+
+/* Leaflet map sizing; provider attribution remains visible in the lower-right corner. */
+.tw-map .leaflet-container{width:100%;height:100%;min-height:inherit;z-index:1;font-family:'Public Sans',sans-serif}
+.tw-map .leaflet-control-attribution{font-size:10px;line-height:1.3}
+.tw-map .leaflet-popup-content-wrapper{border-radius:.55rem}
+.tw-map .leaflet-popup-content{margin:10px 12px}
