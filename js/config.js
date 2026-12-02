@@ -16,4 +16,4 @@ const CFG = {
 };
 
 // Nomor versi untuk pembusukan cache. Naikkan setiap kali berkas diperbarui: jalankan  node bump-versi.mjs
-const APP_VERSI = '2026.12.02.01';
+const APP_VERSI = '2026.12.02.02';
