@@ -52,7 +52,7 @@ function twPubOpenDetail(r) {
   if (!r) return;
   twPub.selected = r.id;
   const photo = r.foto_path ? '<img class="tw-detail-photo" src="' + twPubEsc(twPubPhoto(r.foto_path)) + '" alt="Foto lokasi tanah wakaf">' : '';
-  const mapsUrl = 'https://www.google.com/maps?q=' + encodeURIComponent(r.latitude + ',' + r.longitude);
+  const mapsUrl = 'https://www.openstreetmap.org/?mlat=' + encodeURIComponent(r.latitude) + '&mlon=' + encodeURIComponent(r.longitude) + '#map=18/' + encodeURIComponent(r.latitude) + '/' + encodeURIComponent(r.longitude);
   const el = document.getElementById('tw-pub-detail');
   el.classList.remove('d-none');
   el.innerHTML = '<div class="tw-detail">' +
@@ -62,7 +62,7 @@ function twPubOpenDetail(r) {
     [['Desa / Kelurahan', r.desa || '-'], ['Kecamatan', r.kecamatan || '-'], ['Luas tanah', twPubArea(r.luas_m2) + ' m²'], ['Peruntukan', r.peruntukan || '-'], ['Status sertifikat', r.status_sertifikat || 'Belum diketahui'], ['Latitude', r.latitude], ['Longitude', r.longitude]].
       map(x => '<div><small>' + twPubEsc(x[0]) + '</small><b>' + twPubEsc(x[1]) + '</b></div>').join('') +
     '</div>' + (r.deskripsi ? '<div class="tw-detail-description"><small>Keterangan</small><p>' + twPubEsc(r.deskripsi) + '</p></div>' : '') +
-    '<div class="mt-3"><a class="btn btn-sm btn-outline-primary" href="' + mapsUrl + '" target="_blank" rel="noopener"><i class="bx bx-map-alt me-1"></i>Buka di Google Maps</a></div></div>';
+    '<div class="mt-3"><a class="btn btn-sm btn-outline-primary" href="' + mapsUrl + '" target="_blank" rel="noopener"><i class="bx bx-map-alt me-1"></i>Buka di OpenStreetMap</a></div></div>';
   document.getElementById('tw-pub-close').onclick = () => el.classList.add('d-none');
   twPubDrawList();
 }
