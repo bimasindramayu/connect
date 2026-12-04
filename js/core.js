@@ -29,13 +29,13 @@ const live = ep => ep === EP;
    supabase/functions/bop/index.ts (PERAN): ubah semuanya bersama. Menu apa yang boleh dibuka tiap peran diatur admin di halaman
    "Hak Akses Menu" (tabel hak_akses) dan dibaca lewat akses_saya(). Tampilan hanya mengikuti; yang menentukan tetap server
    (RLS/trigger database, Apps Script, Edge Function), jadi menyembunyikan menu di sini bukan satu-satunya pengaman. */
-const PERAN = { admin: 'Admin', operator: 'Operator KUA', bendahara_bop: 'Bendahara BOP', verifikator_bop: 'Verifikator BOP', bast_nr: 'BAST NR', kemasjidan: 'Kemasjidan', pnbp_nr: 'PNBP NR' };
+const PERAN = { admin: 'Admin', operator: 'Operator KUA', bendahara_bop: 'Bendahara BOP', verifikator_bop: 'Verifikator BOP', bast_nr: 'BAST NR', kemasjidan: 'Kemasjidan', pnbp_nr: 'PNBP NR', bmn: 'BMN', barjas: 'Barjas', bmn_barjas: 'BMN/Barjas (akun lama)', pengadaan: 'Pengelola Pengadaan (akun lama)' };
 const peranLabel = r => PERAN[r] || r;
 const can = menu => !!me && Array.isArray(me.menus) && me.menus.includes(menu);   // menu = kunci menu (sama dengan hash halaman, mis. 'rpd', 'bast-buat')
 // Urutan mencari halaman awal bila alamat kosong atau menunya tidak boleh dibuka akun ini. Dashboard (khusus Operator KUA) menjadi halaman awal
 // operator; Pegawai KUA paling akhir supaya halaman awal peran lain tidak berubah.
 const HOME_ORDER = ['dashboard', 'bop', 'rpd', 'realisasi', 'verifikasi', 'sakti', 'metode', 'anggaran', 'laporan', 'config', 'impor',
-  'bast', 'bast-buat', 'bast-pegawai', 'bast-setting', 'bmn', 'sert-masjid', 'sert-kiblat', 'sert-pengaturan', 'jaspro', 'akses', 'pegawai'];
+  'bast', 'bast-buat', 'bast-pegawai', 'bast-setting', 'bmn', 'sert-masjid', 'sert-kiblat', 'sert-pengaturan', 'jaspro', 'barjas', 'akses', 'pegawai'];
 const homeMenu = () => HOME_ORDER.find(can) || 'profil';
 // Hanya dipakai bila database belum diperbarui (fungsi akses_saya belum ada): perilaku lama, admin semua menu dan operator 4 menu.
 // Dashboard dan Pegawai KUA butuh tabel baru di bop.sql, jadi tidak ikut.
@@ -140,21 +140,27 @@ const syncSide = () => {
 const pages = {};
 function route() {
   if (!me) return;
-  const h = location.hash.slice(1);
+  const rawHash = location.hash.slice(1);
+  const h = rawHash.split('/')[0].split('?')[0]; // Sub-rute BARJAS tetap berada di satu menu BIMASATU.
   let k = h in pages ? h : homeMenu();
   if (k === 'pengaturan' && me.role !== 'admin') { k = 'profil'; if (location.hash !== '#profil') history.replaceState(null, '', '#profil'); }
   if (k !== 'pengaturan' && k !== 'profil' && !can(k)) {   // menu ini tidak diberikan ke peran akun ini: ke halaman awal. Server tetap menolak bila diakali lewat alamat.
     k = homeMenu();
     if (h && location.hash !== '#' + k) history.replaceState(null, '', '#' + k);
   }
-  document.querySelectorAll('#side .nav-link').forEach(a => a.classList.toggle('active', a.hash === '#' + k));
+  const routeHash = rawHash.split('?')[0];
+  document.querySelectorAll('#side .nav-link').forEach(a => {
+    const href = a.getAttribute('href');
+    a.classList.toggle('active', !!href && href.slice(1) === routeHash);
+  });
   $('side').classList.remove('open');
   const grp = $('side').querySelector('a.active')?.closest('details') || (k === 'bop' ? $('side').querySelector('details[data-grup="bop"]') : null);
   if (grp) grp.open = true;
+  if (k === 'barjas') $('side').querySelector('details[data-grup="barjas"]')?.setAttribute('open', '');
   EP++;
   const sv = k === 'sert-masjid' || k === 'sert-kiblat' || k === 'sert-pengaturan';   // modul Sertifikat punya wadah sendiri (#sertView), tidak ditimpa innerHTML #view
   $('view').classList.toggle('d-none', sv); $('sertView').classList.toggle('d-none', !sv);
-  $('view').classList.toggle('bop', !/^(jaspro|bast|bmn|sert-)/.test(k));   // pewarnaan khusus halaman BOP dan akun (css/app.css)
+  $('view').classList.toggle('bop', !/^(jaspro|bast|bmn|sert-|barjas$)/.test(k));   // pewarnaan khusus halaman BOP dan akun (css/app.css)
   $('view').classList.toggle('bmn', k === 'bmn'); // namespace CSS khusus halaman BMN (css/bmn.css)
   // BMN sudah memiliki tombol Muat Ulang di toolbar halamannya sendiri.
   $('pageRefresh')?.classList.toggle('d-none', k === 'bmn');
@@ -503,6 +509,173 @@ const loadJs = src => libs[src] ||= new Promise((ok, no) => {   // library ekspo
   el.onerror = () => { delete libs[src]; no(new Error('Gagal memuat library ekspor. Periksa koneksi internet lalu coba lagi.')); };
   document.head.append(el);
 });
+/* ====== Feedback tombol aksi dan submit ======
+   Handler async yang dipasang melalui onclick/onsubmit dipantau otomatis.
+   Handler yang memakai pola disable=true/false tetap mendapat spinner hingga tombol aktif kembali. */
+const JP_BUTTON_FEEDBACK_STATE = new WeakMap();
+
+function jpFeedbackButton(receiver, event, kind) {
+  if (kind === 'submit') {
+    const form = receiver instanceof HTMLFormElement ? receiver : null;
+    const button = event?.submitter || form?.querySelector('button[type="submit"],button:not([type])');
+    return button instanceof HTMLButtonElement ? button : null;
+  }
+  const target = event?.target;
+  const button = receiver instanceof HTMLButtonElement
+    ? receiver
+    : (target instanceof Element ? target.closest('button') : null);
+  return button instanceof HTMLButtonElement ? button : null;
+}
+
+function jpStartButtonFeedback(button) {
+  if (!button || button.hasAttribute('data-no-feedback')) return () => {};
+  let state = JP_BUTTON_FEEDBACK_STATE.get(button);
+  if (!state) {
+    state = { count: 0 };
+    JP_BUTTON_FEEDBACK_STATE.set(button, state);
+  }
+  state.count++;
+  button.classList.add('jp-button-loading');
+  button.setAttribute('aria-busy', 'true');
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const current = JP_BUTTON_FEEDBACK_STATE.get(button);
+    if (!current) return;
+    current.count = Math.max(0, current.count - 1);
+    if (!current.count) {
+      button.classList.remove('jp-button-loading');
+      button.removeAttribute('aria-busy');
+      JP_BUTTON_FEEDBACK_STATE.delete(button);
+    }
+  };
+}
+
+function jpTrackButtonFeedback(button, result) {
+  if (!button || button.hasAttribute('data-no-feedback')) return result;
+
+  if (result && typeof result.then === 'function') {
+    const release = jpStartButtonFeedback(button);
+    return Promise.resolve(result).finally(() => window.setTimeout(release, 180));
+  }
+
+  // Sejumlah handler memulai fungsi async tanpa mengembalikan Promise, tetapi
+  // langsung menonaktifkan tombol. Pantau sampai handler mengaktifkannya lagi.
+  if (button.disabled) {
+    const release = jpStartButtonFeedback(button);
+    const observer = new MutationObserver(() => {
+      if (!button.disabled) {
+        observer.disconnect();
+        window.setTimeout(release, 180);
+      }
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+    if (!button.disabled) {
+      observer.disconnect();
+      window.setTimeout(release, 180);
+    }
+  }
+  return result;
+}
+
+function jpWrapFeedbackProperty(proto, property, kind) {
+  let owner = proto, descriptor = null;
+  while (owner && !descriptor) {
+    descriptor = Object.getOwnPropertyDescriptor(owner, property);
+    owner = Object.getPrototypeOf(owner);
+  }
+  if (!descriptor?.configurable || typeof descriptor.set !== 'function') return;
+
+  Object.defineProperty(proto, property, {
+    configurable: true,
+    enumerable: descriptor.enumerable,
+    get() { return descriptor.get ? descriptor.get.call(this) : undefined; },
+    set(handler) {
+      if (typeof handler !== 'function' || handler.__jpFeedbackWrapped) {
+        return descriptor.set.call(this, handler);
+      }
+      const wrapped = function (event) {
+        const button = jpFeedbackButton(this, event, kind);
+        const result = handler.call(this, event);
+        return jpTrackButtonFeedback(button, result);
+      };
+      Object.defineProperty(wrapped, '__jpFeedbackWrapped', { value: true });
+      return descriptor.set.call(this, wrapped);
+    }
+  });
+}
+
+jpWrapFeedbackProperty(HTMLElement.prototype, 'onclick', 'click');
+jpWrapFeedbackProperty(HTMLFormElement.prototype, 'onsubmit', 'submit');
+
+/* Tangkap juga handler addEventListener (dipakai sejumlah tombol di modul Sertifikat).
+   Listener asli dan removeEventListener tetap dipetakan agar perilaku registrasi tidak berubah. */
+const JP_NATIVE_ADD_EVENT_LISTENER = EventTarget.prototype.addEventListener;
+const JP_NATIVE_REMOVE_EVENT_LISTENER = EventTarget.prototype.removeEventListener;
+const JP_WRAPPED_LISTENERS = new WeakMap();
+
+function jpListenerCapture(options) {
+  return typeof options === 'boolean' ? options : !!options?.capture;
+}
+
+EventTarget.prototype.addEventListener = function (type, listener, options) {
+  if ((type !== 'click' && type !== 'submit') ||
+      (typeof listener !== 'function' && !(listener && typeof listener.handleEvent === 'function'))) {
+    return JP_NATIVE_ADD_EVENT_LISTENER.call(this, type, listener, options);
+  }
+
+  let targetMap = JP_WRAPPED_LISTENERS.get(this);
+  if (!targetMap) {
+    targetMap = new WeakMap();
+    JP_WRAPPED_LISTENERS.set(this, targetMap);
+  }
+  let listenerMap = targetMap.get(listener);
+  if (!listenerMap) {
+    listenerMap = new Map();
+    targetMap.set(listener, listenerMap);
+  }
+
+  const key = type + ':' + (jpListenerCapture(options) ? '1' : '0');
+  let wrapped = listenerMap.get(key);
+  if (!wrapped) {
+    wrapped = function (event) {
+      const button = jpFeedbackButton(this, event, type === 'submit' ? 'submit' : 'click');
+      const result = typeof listener === 'function'
+        ? listener.call(this, event)
+        : listener.handleEvent.call(listener, event);
+      return jpTrackButtonFeedback(button, result);
+    };
+    listenerMap.set(key, wrapped);
+  }
+
+  return JP_NATIVE_ADD_EVENT_LISTENER.call(this, type, wrapped, options);
+};
+
+EventTarget.prototype.removeEventListener = function (type, listener, options) {
+  let actual = listener;
+  if ((type === 'click' || type === 'submit') && listener &&
+      (typeof listener === 'function' || typeof listener === 'object')) {
+    const targetMap = JP_WRAPPED_LISTENERS.get(this);
+    const listenerMap = targetMap?.get(listener);
+    const key = type + ':' + (jpListenerCapture(options) ? '1' : '0');
+    actual = listenerMap?.get(key) || listener;
+    listenerMap?.delete(key);
+  }
+  return JP_NATIVE_REMOVE_EVENT_LISTENER.call(this, type, actual, options);
+};
+
+// Animasi tekan singkat juga berlaku untuk tombol dengan aksi sinkron.
+document.addEventListener('click', event => {
+  const button = event.target instanceof Element ? event.target.closest('button') : null;
+  if (!button || button.disabled || button.hasAttribute('data-no-feedback')) return;
+  button.classList.remove('jp-button-tap');
+  void button.offsetWidth;
+  button.classList.add('jp-button-tap');
+  window.setTimeout(() => button.classList.remove('jp-button-tap'), 220);
+}, true);
+
 /* ====== Pemberitahuan pop-up (toast): SELALU paling depan ======
    <dialog>.showModal() menaruh dialog di "top layer" browser, lapisan yang tidak dapat dikalahkan z-index berapa pun, jadi toast biasa
    (position:fixed + z-index) tertutup dialog yang sedang terbuka. Wadah toast dijadikan popover manual: popover juga masuk top layer
@@ -527,16 +700,46 @@ if (typeof HTMLDialogElement !== 'undefined') {
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function (...a) { const r = showModal.apply(this, a); toastUp(); return r; };
 }
-// c: success | danger | warning | info. Pesan panjang dan galat dibaca lebih lama (4,5 detik sampai 12 detik).
+// c: success | danger | warning | info. Durasi 4,5–12 detik ditampilkan sebagai progress bar.
 const jpToast = (m, c = 'success') => {
   const h = toastHost(), teks = String(m ?? '');
-  const e = Object.assign(document.createElement('div'), { className: 'jp-toast ' + c, textContent: teks });
+  const duration = Math.min(12000, Math.max(4500, 2500 + teks.length * 60));
+  const e = document.createElement('div');
+  e.className = 'jp-toast ' + c;
   e.setAttribute('role', c === 'danger' ? 'alert' : 'status');
+  e.style.setProperty('--jp-toast-duration', duration + 'ms');
+
+  const message = Object.assign(document.createElement('span'), {
+    className: 'jp-toast-message',
+    textContent: teks
+  });
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'jp-toast-close';
+  close.setAttribute('aria-label', 'Tutup notifikasi');
+  close.title = 'Tutup notifikasi';
+  close.innerHTML = '<i class="bx bx-x" aria-hidden="true"></i>';
+
+  const timebar = document.createElement('span');
+  timebar.className = 'jp-toast-timebar';
+  timebar.setAttribute('aria-hidden', 'true');
+  timebar.append(document.createElement('span'));
+
+  let dismissed = false, timer = 0;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(timer);
+    e.classList.add('jp-toast-out');
+    window.setTimeout(() => {
+      e.remove();
+      if (!h.children.length && TOAST_POP) { try { h.hidePopover(); } catch { /* sudah tertutup */ } }
+    }, 170);
+  };
+  close.addEventListener('click', dismiss, { once: true });
+  e.append(message, close, timebar);
   h.append(e); toastUp();
-  setTimeout(() => {
-    e.remove();
-    if (!h.children.length && TOAST_POP) { try { h.hidePopover(); } catch { /* sudah tertutup */ } }
-  }, Math.min(12000, Math.max(4500, 2500 + teks.length * 60)));
+  timer = window.setTimeout(dismiss, duration);
 };
 // Hasil sebuah aksi (simpan, kirim, ubah status): catatan di tempatnya DAN pop-up paling depan, supaya tidak terlewat walau layar
 // sedang menggulir jauh dari catatan itu atau dialog sedang terbuka. type: success | danger | warning | info.
@@ -547,5 +750,29 @@ function lapor(el, teks, type = 'danger') {
 const jpDlg = (h, wire) => { const d = $('dlg'); d.innerHTML = `<div class="p-4">${h}</div>`; wire?.(d); if (!d.open) d.showModal(); };
 const jpAsk = (title, msg, label, ok, danger) => jpDlg(
   `<h5 class="mb-2">${esc(title)}</h5><p>${esc(msg)}</p><div class="d-flex justify-content-end gap-2"><button class="btn btn-outline-secondary" data-x>Batal</button><button class="btn btn-${danger ? 'danger' : 'primary'}" data-ok>${esc(label)}</button></div>`,
-  d => { d.querySelector('[data-x]').onclick = () => d.close(); d.querySelector('[data-ok]').onclick = () => { d.close(); ok(); }; });
+  d => {
+    d.querySelector('[data-x]').onclick = () => d.close();
+    d.querySelector('[data-ok]').onclick = async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await ok();
+        // Jangan menutup dialog baru yang mungkin dibuka oleh callback.
+        if (d.open && d.querySelector('[data-ok]') === button) d.close();
+      } catch (error) {
+        if (d.open && d.querySelector('[data-ok]') === button) {
+          button.disabled = false;
+          jpToast(error?.message || String(error), 'danger');
+        }
+      }
+    };
+  });
 const jpCard = (ic, c, v, l) => `<div class="col-6 col-lg"><div class="card h-100"><div class="card-body d-flex align-items-center gap-3 py-3"><div class="avatar rounded bg-label-${c}"><i class="bx ${ic} fs-4"></i></div><div class="lh-sm"><div class="fw-semibold fs-5">${v}</div><small>${l}</small></div></div></div></div>`;
+
+
+// Konteks identitas BIMASATU untuk modul yang ditanam di dalam aplikasi utama.
+window.BIMASATU = {
+  currentUser: () => me,
+  hasMenu: menu => can(menu),
+  signOut: () => sb.auth.signOut()
+};

@@ -62,31 +62,31 @@ do $$ begin
 end $$;
 
 -- 1) PROFIL AKUN DAN PERAN -------------------------------------------------------------
--- Peran: admin | operator (= Operator KUA, terikat ke satu KUA lewat kua_id) | bendahara_bop | verifikator_bop | bast_nr |
--- kemasjidan | pnbp_nr (peran selain operator tidak terikat KUA). Daftar ini juga ada di handle_new_user(), set_hak_akses(),
--- supabase/functions/bop/index.ts (PERAN) dan js/core.js (PERAN): ubah semuanya bersama.
+-- Peran akun baru: admin | operator (= Operator KUA, terikat ke satu KUA lewat kua_id) | bendahara_bop | verifikator_bop | bast_nr |
+-- kemasjidan | pnbp_nr | bmn (BMN) | barjas (BARJAS). Role lama bmn_barjas dan pengadaan hanya dipertahankan di constraint serta label agar data akun lama tetap valid;
+-- keduanya tidak dapat ditetapkan untuk akun baru. Daftar role baru juga ada di handle_new_user(), PERAN pada Edge Function, dan js/core.js.
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   nama text not null,
   kua text,
   role text not null default 'operator'
-    check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr')),
+    check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas')),
   created_at timestamptz not null default now()
 );
 alter table public.profiles enable row level security;
 
--- (database lama) batas peran semula hanya admin/operator: ganti dengan tujuh peran. Aman diulang (tidak menyentuh yang sudah baru).
+-- (database lama) batas peran semula hanya admin/operator: ganti dengan daftar peran terbaru. Aman diulang (tidak menyentuh yang sudah baru).
 do $$
 declare c record; sudah boolean := false;
 begin
   for c in select conname, pg_get_constraintdef(oid) as def from pg_constraint
             where conrelid = 'public.profiles'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%role%' loop
-    if c.def like '%pnbp_nr%' then sudah := true;
+    if c.def like '%pnbp_nr%' and c.def like '%pengadaan%' and c.def like '%''bmn''%' and c.def like '%''barjas''%' and c.def like '%''bmn_barjas''%' then sudah := true;
     else execute format('alter table public.profiles drop constraint %I', c.conname); end if;
   end loop;
   if not sudah then
     alter table public.profiles add constraint profiles_role_check
-      check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr'));
+      check (role in ('admin','operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'));
   end if;
 end $$;
 
@@ -121,7 +121,7 @@ grant execute on function public.profile_update_nama(text) to authenticated;
 -- Peran tidak dikenal = operator. PENTING: pendaftaran mandiri Supabase harus dimatikan, karena trigger ini memercayai metadata.
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare r text := case when new.raw_user_meta_data->>'role' in ('admin','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr')
+declare r text := case when new.raw_user_meta_data->>'role' in ('admin','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','bmn','barjas')
                        then new.raw_user_meta_data->>'role' else 'operator' end;
 begin
   insert into public.profiles (id, nama, kua, kua_id, role)
@@ -195,22 +195,38 @@ create trigger profiles_admin_guard before update of role on public.profiles
 -- mengelola pegawai KUA-nya sendiri; peran lain yang diberi menu ini oleh admin hanya MELIHAT pegawai semua KUA (bagian 13).
 create or replace function public.menu_keys() returns text[] language sql immutable as $$
   select array['dashboard','pegawai','bop','anggaran','rpd','realisasi','verifikasi','metode','sakti','config','impor','laporan',
-               'bast','bast-buat','bast-pegawai','bast-setting','sert-masjid','sert-kiblat','sert-pengaturan','jaspro','bmn','akses'];
+               'bast','bast-buat','bast-pegawai','bast-setting','sert-masjid','sert-kiblat','sert-pengaturan','jaspro','bmn','akses','barjas'];
 $$;
 
 create or replace function public.peran_label(p_role text) returns text language sql immutable as $$
   select case p_role when 'admin' then 'Admin' when 'operator' then 'Operator KUA' when 'bendahara_bop' then 'Bendahara BOP'
     when 'verifikator_bop' then 'Verifikator BOP' when 'bast_nr' then 'BAST NR' when 'kemasjidan' then 'Kemasjidan'
-    when 'pnbp_nr' then 'PNBP NR' else p_role end;
+    when 'pnbp_nr' then 'PNBP NR' when 'bmn' then 'BMN' when 'barjas' then 'Barjas' when 'bmn_barjas' then 'BMN/Barjas (akun lama)' when 'pengadaan' then 'Pengelola Pengadaan (akun lama)' else p_role end;
 $$;
 
 create table if not exists public.hak_akses (
-  role text not null check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr')),
+  role text not null check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas')),
   menu text not null,
   updated_by uuid references auth.users(id), updated_at timestamptz not null default now(),
   primary key (role, menu)
 );
 alter table public.hak_akses enable row level security;
+
+-- Pertahankan role pengadaan dan bmn_barjas lama agar akun serta hak akses yang sudah ada tetap kompatibel.
+do $$
+declare c record; sudah boolean := false;
+begin
+  for c in select conname, pg_get_constraintdef(oid) as def from pg_constraint
+    where conrelid = 'public.hak_akses'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%role%' loop
+    if c.def like '%pengadaan%' and c.def like '%''bmn''%' and c.def like '%''barjas''%' and c.def like '%''bmn_barjas''%' then sudah := true;
+    else execute format('alter table public.hak_akses drop constraint %I', c.conname); end if;
+  end loop;
+  if not sudah then
+    alter table public.hak_akses add constraint hak_akses_role_check
+      check (role in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas'));
+  end if;
+end $$;
+
 drop policy if exists ha_read on public.hak_akses;
 create policy ha_read on public.hak_akses for select to authenticated using (true);   -- bukan rahasia; tulis hanya lewat set_hak_akses()
 revoke all on public.hak_akses from anon;
@@ -250,7 +266,7 @@ begin
   if not public.is_admin() then raise exception 'Hanya admin yang dapat mengatur hak akses menu.'; end if;
   if p_data is null or jsonb_typeof(p_data) <> 'object' then raise exception 'Format hak akses tidak valid.'; end if;
   for r in select key from jsonb_each(p_data) loop
-    if r not in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr') then
+    if r not in ('operator','bendahara_bop','verifikator_bop','bast_nr','kemasjidan','pnbp_nr','pengadaan','bmn','barjas','bmn_barjas') then
       raise exception 'Peran % tidak dikenal atau tidak dapat diubah (Admin selalu memiliki semua menu).', r; end if;
     if jsonb_typeof(p_data -> r) <> 'array' then raise exception 'Daftar menu untuk % tidak valid.', peran_label(r); end if;
     select coalesce(array_agg(distinct x), '{}'::text[]) into menus from jsonb_array_elements_text(p_data -> r) x;
@@ -379,13 +395,16 @@ begin
       ('verifikator_bop','bop'),('verifikator_bop','rpd'),('verifikator_bop','verifikasi'),('verifikator_bop','laporan'),
       ('bast_nr','bast'),('bast_nr','bast-buat'),('bast_nr','bast-pegawai'),('bast_nr','bast-setting'),
       ('kemasjidan','sert-masjid'),('kemasjidan','sert-kiblat'),('kemasjidan','sert-pengaturan'),
-      ('pnbp_nr','jaspro'),('operator','bmn')
+      ('pnbp_nr','jaspro'),('operator','bmn'),('bmn','bmn'),('barjas','barjas')
     on conflict do nothing;
     insert into public.config (key, value) values ('hak_akses_awal', 'true') on conflict (key) do nothing;
   end if;
 end $$;
 -- Bersihkan hak untuk menu yang sudah dihapus dari aplikasi (mis. "Status Apps Script" = sert-status): baris yang kuncinya tidak ada lagi
 -- di menu_keys() tidak berguna dan tidak dapat diberikan lagi. Aman diulang.
+insert into public.hak_akses (role, menu) values ('bmn','bmn'),('barjas','barjas')
+on conflict (role, menu) do nothing;
+
 delete from public.hak_akses where not (menu = any (public.menu_keys()));
 
 -- 6) ANGGARAN TAHUNAN: 1 baris = 1 TAHUN ----------------------------------------------------------
@@ -1243,7 +1262,7 @@ end;
 $jaspro_migrate$;
 
 
--- 13) PEGAWAI KUA, RIWAYAT MUTASI, ALAMAT KUA (dashboard Operator KUA) -------------------------------------------------------
+-- 13) PEGAWAI KUA DAN ALAMAT KUA (dashboard Operator KUA) -------------------------------------------------------
 -- Dua menu baru (Hak Akses Menu): "dashboard" (halaman awal Operator KUA; khusus Operator KUA) dan "pegawai" (Pegawai KUA).
 --   Admin            : melihat dan mengelola pegawai SEMUA KUA (tambah, ubah, hapus, transfer).
 --   Operator KUA     : (menu pegawai) tambah, ubah, hapus, dan transfer pegawai KUA-nya SENDIRI.
@@ -1258,7 +1277,6 @@ $jaspro_migrate$;
 --   - NIP unik di seluruh KUA: pegawai yang pindah tugas DIPINDAHKAN (pegawai_transfer), bukan dibuat ulang. KUA pegawai hanya
 --     berubah lewat pegawai_transfer().
 -- Semua aturan ditegakkan di sini (trigger pegawai_guard dan RLS), tampilan hanya mengikuti. Tambah/ubah/transfer/hapus dicatat
--- otomatis di pegawai_riwayat (siapa, kapan, apa; baris "hapus" menyimpan salinan lengkap supaya dapat dipulihkan).
 -- Alamat KUA disimpan di kolom kua.alamat (dikelola Operator KUA lewat dashboard atau Admin) lewat set_alamat_kua().
 
 alter table public.kua add column if not exists alamat text;
@@ -1286,12 +1304,27 @@ create table if not exists public.pegawai (
   pangkat_golongan text,                                -- PNS: 'III/b'; PPPK dan PPPK Paruh Waktu: 'IX'; Honor: kosong
   jabatan text not null,                                -- jabatan pokok (fungsional/pelaksana), bukan Kepala KUA
   jabatan_tambahan text,                                -- 'Kepala KUA' | 'Plt. Kepala KUA' | kosong (constraint pegawai_tambahan_cek)
-  no_hp text not null,                                  -- 08xxxxxxxxxx
+  no_hp text,                                           -- 08xxxxxxxxxx; nullable for legacy records
+  usia_pensiun integer,
+  sumber_usia_pensiun text,
+  tmt_kua date,
+  tmt_kepala_kua date,
+  operator_simkah boolean not null default false,
+  operator_bop boolean not null default false,
   created_by uuid references auth.users(id) on delete set null, created_at timestamptz not null default now(),
   updated_by uuid references auth.users(id) on delete set null, updated_at timestamptz not null default now()
 );
 -- Untuk database yang sudah memakai versi sebelumnya (jenis ASN hanya PNS/PPPK/Honor dan belum ada jabatan tambahan).
 alter table public.pegawai add column if not exists jabatan_tambahan text;
+-- Pertahankan no_hp nullable agar data pegawai lama tanpa nomor HP tetap dapat dipertahankan.
+alter table public.pegawai alter column no_hp drop not null;
+alter table public.pegawai
+  add column if not exists usia_pensiun integer,
+  add column if not exists sumber_usia_pensiun text,
+  add column if not exists tmt_kua date,
+  add column if not exists tmt_kepala_kua date,
+  add column if not exists operator_simkah boolean not null default false,
+  add column if not exists operator_bop boolean not null default false;
 do $$
 declare c record;
 begin
@@ -1307,25 +1340,17 @@ begin
   if not exists (select 1 from pg_constraint where conrelid = 'public.pegawai'::regclass and conname = 'pegawai_tambahan_cek') then
     alter table public.pegawai add constraint pegawai_tambahan_cek check (jabatan_tambahan is null or jabatan_tambahan in ('Kepala KUA','Plt. Kepala KUA'));
   end if;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.pegawai'::regclass and conname = 'pegawai_usia_pensiun_cek') then
+    alter table public.pegawai add constraint pegawai_usia_pensiun_cek check (usia_pensiun is null or usia_pensiun between 40 and 75);
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.pegawai'::regclass and conname = 'pegawai_sumber_usia_cek') then
+    alter table public.pegawai add constraint pegawai_sumber_usia_cek check (sumber_usia_pensiun is null or sumber_usia_pensiun in ('AUTO','MANUAL'));
+  end if;
 end $$;
 create unique index if not exists pegawai_nip_unik on public.pegawai (nip) where nip is not null;
 create unique index if not exists pegawai_kepala_unik on public.pegawai (kua_id) where jabatan_tambahan = 'Kepala KUA';
 create unique index if not exists pegawai_plt_unik on public.pegawai (kua_id) where jabatan_tambahan = 'Plt. Kepala KUA';
 create index if not exists pegawai_kua on public.pegawai (kua_id);
-
-create table if not exists public.pegawai_riwayat (
-  id bigint generated by default as identity primary key,
-  waktu timestamptz not null default now(),
-  aksi text not null check (aksi in ('tambah','ubah','transfer','hapus')),
-  pegawai_id bigint not null,                           -- tanpa foreign key: riwayat tetap ada setelah pegawainya dihapus
-  nama text not null, nip text,
-  dari_kua int references public.kua(id), ke_kua int references public.kua(id),
-  oleh uuid references auth.users(id) on delete set null, oleh_nama text,
-  rincian jsonb not null default '{}'::jsonb            -- ubah: {"kolom": [lama, baru]}; hapus: salinan lengkap baris
-);
-create index if not exists pegawai_riwayat_waktu on public.pegawai_riwayat (waktu desc);
-create index if not exists pegawai_riwayat_dari on public.pegawai_riwayat (dari_kua);
-create index if not exists pegawai_riwayat_ke on public.pegawai_riwayat (ke_kua);
 
 -- Penjaga: siapa yang boleh, merapikan dan memvalidasi isian (pesan galat berbahasa Indonesia), dan menjaga NIP tidak kembar.
 -- Sesi tanpa akun (editor SQL, service role) dipercaya tetapi isinya tetap divalidasi; transfer sudah diperiksa pegawai_transfer().
@@ -1368,11 +1393,31 @@ begin
   end if;
 
   -- nomor HP/WA: boleh ditulis dengan spasi, strip, atau awalan +62/62; disimpan sebagai 08xxxxxxxxxx (10 sampai 14 angka)
-  new.no_hp := regexp_replace(coalesce(new.no_hp, ''), '[\s().-]', '', 'g');
-  new.no_hp := regexp_replace(new.no_hp, '^\+?62', '0');
-  if new.no_hp ~ '^8' then new.no_hp := '0' || new.no_hp; end if;
-  if new.no_hp !~ '^08[0-9]{8,12}$' then
-    raise exception 'Nomor HP/WA tidak valid. Isi nomor aktif 10 sampai 14 angka yang diawali 08 (contoh 081234567890) atau +62.'; end if;
+  -- Nomor HP wajib untuk data baru/perubahan. Data lama yang sejak awal kosong tetap
+  -- boleh dipertahankan saat pembaruan nama/kolom lain; jangan mengarang nomor.
+  if nullif(btrim(coalesce(new.no_hp, '')), '') is null then
+    if tg_op = 'INSERT' then
+      raise exception 'Nomor HP/WA wajib diisi dan harus valid (08xxxxxxxxxx).';
+    elsif old.no_hp is not null then
+      raise exception 'Nomor HP/WA wajib diisi dan harus valid (08xxxxxxxxxx).';
+    else
+      new.no_hp := null;
+    end if;
+  else
+    new.no_hp := regexp_replace(coalesce(new.no_hp, ''), '[\s().-]', '', 'g');
+    new.no_hp := regexp_replace(new.no_hp, '^\+?62', '0');
+    if new.no_hp ~ '^8' then new.no_hp := '0' || new.no_hp; end if;
+    if new.no_hp !~ '^08[0-9]{8,12}$' then
+      raise exception 'Nomor HP/WA tidak valid. Gunakan format 08xxxxxxxxxx.';
+    end if;
+  end if;
+  if new.usia_pensiun is not null and new.usia_pensiun not between 40 and 75 then
+    raise exception 'Usia pensiun harus antara 40 sampai 75 tahun.'; end if;
+  new.sumber_usia_pensiun := upper(nullif(btrim(coalesce(new.sumber_usia_pensiun, '')), ''));
+  if new.sumber_usia_pensiun is not null and new.sumber_usia_pensiun not in ('AUTO','MANUAL') then
+    raise exception 'Sumber usia pensiun hanya AUTO atau MANUAL.'; end if;
+  if new.usia_pensiun is null then new.sumber_usia_pensiun := null;
+  elsif new.sumber_usia_pensiun is null then new.sumber_usia_pensiun := 'MANUAL'; end if;
 
   -- NIP: PNS dan PPPK wajib 18 angka (spasi diabaikan); PPPK Paruh Waktu boleh belum punya NIP, tetapi bila diisi harus 18 angka;
   -- NIP tidak boleh kembar; Honor tidak punya NIP
@@ -1417,34 +1462,10 @@ end $$;
 drop trigger if exists pegawai_guard on public.pegawai;
 create trigger pegawai_guard before insert or update on public.pegawai for each row execute function public.pegawai_guard();
 
--- Riwayat otomatis (tidak dapat ditulis klien): tambah, ubah (hanya bila ada kolom yang berubah), transfer, hapus.
-create or replace function public.pegawai_log() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare d jsonb := '{}'::jsonb; f text; o jsonb; n jsonb; who text := (select p.nama from public.profiles p where p.id = auth.uid());
-begin
-  if tg_op = 'INSERT' then
-    insert into public.pegawai_riwayat (aksi, pegawai_id, nama, nip, ke_kua, oleh, oleh_nama)
-    values ('tambah', new.id, new.nama, new.nip, new.kua_id, auth.uid(), who);
-  elsif tg_op = 'UPDATE' then
-    o := to_jsonb(old); n := to_jsonb(new);
-    foreach f in array array['nama','nip','jenis_asn','pangkat_golongan','jabatan','jabatan_tambahan','no_hp'] loop
-      if o -> f is distinct from n -> f then d := d || jsonb_build_object(f, jsonb_build_array(o -> f, n -> f)); end if;
-    end loop;
-    if new.kua_id is distinct from old.kua_id then
-      insert into public.pegawai_riwayat (aksi, pegawai_id, nama, nip, dari_kua, ke_kua, oleh, oleh_nama, rincian)
-      values ('transfer', new.id, new.nama, new.nip, old.kua_id, new.kua_id, auth.uid(), who, d);
-    elsif d <> '{}'::jsonb then
-      insert into public.pegawai_riwayat (aksi, pegawai_id, nama, nip, dari_kua, ke_kua, oleh, oleh_nama, rincian)
-      values ('ubah', new.id, new.nama, new.nip, new.kua_id, new.kua_id, auth.uid(), who, d);
-    end if;
-  else
-    insert into public.pegawai_riwayat (aksi, pegawai_id, nama, nip, dari_kua, oleh, oleh_nama, rincian)
-    values ('hapus', old.id, old.nama, old.nip, old.kua_id, auth.uid(), who, to_jsonb(old));
-  end if;
-  return null;
-end $$;
+-- Migrasi dari versi yang sebelumnya menggunakan Riwayat Pegawai.
 drop trigger if exists pegawai_log on public.pegawai;
-create trigger pegawai_log after insert or update or delete on public.pegawai for each row execute function public.pegawai_log();
+drop function if exists public.pegawai_log();
+drop table if exists public.pegawai_riwayat cascade;
 
 -- Baca: pegawai KUA sendiri (menu pegawai atau dashboard) atau semua KUA (pegawai_baca_semua). Tulis: Admin (semua KUA) dan Operator
 -- KUA bermenu pegawai untuk KUA-nya sendiri. Peran pusat selain Admin hanya membaca. Pindah KUA hanya lewat pegawai_transfer().
@@ -1466,17 +1487,9 @@ create policy pg_del on public.pegawai for delete to authenticated
 revoke all on public.pegawai from anon;
 revoke truncate on public.pegawai from authenticated;
 
-alter table public.pegawai_riwayat enable row level security;
-drop policy if exists pr_read on public.pegawai_riwayat;
-create policy pr_read on public.pegawai_riwayat for select to authenticated
-  using ((select public.pegawai_baca_semua())
-         or ((dari_kua = (select public.my_kua()) or ke_kua = (select public.my_kua())) and (select public.can_menu('pegawai'))));
-revoke all on public.pegawai_riwayat from anon;
-revoke insert, update, delete, truncate on public.pegawai_riwayat from authenticated;
-
--- Transfer pegawai ke KUA lain (berlaku langsung dan tercatat di riwayat). Admin: pegawai KUA mana pun. Operator KUA bermenu pegawai:
+-- Transfer pegawai ke KUA lain (berlaku langsung). Admin: pegawai KUA mana pun. Operator KUA bermenu pegawai:
 -- hanya pegawai KUA-nya sendiri. Penerima dapat memindahkannya lagi bila salah alamat. Jabatan tambahan (Kepala/Plt. Kepala KUA)
--- melekat pada KUA, sehingga dikosongkan saat transfer (terlihat di Riwayat); KUA tujuan menetapkannya kembali bila perlu.
+-- melekat pada KUA, sehingga dikosongkan saat transfer ; KUA tujuan menetapkannya kembali bila perlu.
 create or replace function public.pegawai_transfer(p_id bigint, p_kua int) returns void
 language plpgsql security definer set search_path = public as $$
 declare g public.pegawai; tujuan public.kua;
@@ -1492,7 +1505,8 @@ begin
   if tujuan.status <> 'aktif' then raise exception '% tidak aktif sehingga tidak dapat menerima pegawai.', tujuan.nama_kua; end if;
   if g.kua_id = p_kua then raise exception '% sudah berada di %.', g.nama, tujuan.nama_kua; end if;
   perform set_config('bop.pegawai_transfer', 'on', true);
-  update public.pegawai set kua_id = p_kua, jabatan_tambahan = null where id = p_id;
+  update public.pegawai set kua_id = p_kua, jabatan_tambahan = null, tmt_kua = null, tmt_kepala_kua = null,
+    operator_simkah = false, operator_bop = false where id = p_id;
   perform set_config('bop.pegawai_transfer', 'off', true);
 end $$;
 revoke execute on function public.pegawai_transfer(bigint, int) from public, anon;
