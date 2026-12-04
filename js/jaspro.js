@@ -1502,7 +1502,7 @@ return { BULAN_LIST, normalizeCoreName, buildMasterIndex, matchPenghulu, golonga
 /* ====== Jaspro Transport: Laporan Nominatif PNBP NR (menu 'jaspro') ======
    Data hanya SATU baris di tabel jaspro_data (id = 1): setiap simpan menimpa data lama, tanpa riwayat.
    settings.tarifRiwayat = perubahan tarif menurut tanggal (JX.tarifPada); hanya perubahan yang lengkap dan sah yang dikirim ke server. */
-const J = { on: false, master: [], laporan: null, set: {}, rows: null, periods: [], periodId: '', historyYear: new Date().getFullYear(), historySelected: '', stale: false, tab: 'input', q: '', t: null };
+const J = { on: false, master: [], laporan: null, set: {}, rows: null, periods: [], periodId: '', historyYear: new Date().getFullYear(), historySelected: '', showPreview: false, stale: false, masterDraft: null, settingsDraft: null, q: '', t: null };
 const jpDef = () => ({
   bulan: JX.BULAN_LIST[new Date().getMonth()], tahun: new Date().getFullYear(), tarifJaspro: 100000, tarifTransport: 50000,
   tarifRiwayat: [], tanggalAcuan: '',
@@ -1568,59 +1568,128 @@ const jpX = () => loadJs(CDN.exceljs);   // ExcelJS hanya dimuat saat dibutuhkan
 const JST = { OTOMATIS: ['success', 'Cocok otomatis'], OTOMATIS_FUZZY: ['warning', 'Cocok (mirip)'], AMBIGU: ['warning', 'Ambigu'], TIDAK_DITEMUKAN: ['danger', 'Tidak ditemukan'], MANUAL: ['secondary', 'Diisi manual'] };
 
 const jpStat = (t, c) => { const b = $('jstat'); if (b) { b.className = 'badge bg-label-' + c; b.textContent = t; } };
-async function jpSave(patch) {
-  jpStat('Menyimpan…','secondary');
-  if(Object.prototype.hasOwnProperty.call(patch,'master')){
-    const {error}=await sb.from('jaspro_data').upsert({id:1,master:patch.master},{onConflict:'id'});
-    jpStat(error?'Gagal menyimpan':'Tersimpan',error?'danger':'success');
-    if(error)jpToast('Gagal menyimpan Master Rekening: '+error.message,'danger');else J.master=patch.master;
-    return !error;
+async function jpSavePeriod(id, patch) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(id || ''))) {
+    jpToast('Pilih periode laporan yang sah.', 'warning');
+    return false;
   }
-  const id=jpPeriodId(J.set);
-  if(!id){jpStat('Periode tidak sah','danger');jpToast('Pilih bulan dan tahun laporan yang sah.','danger');return false;}
-  const [tahun,bulan]=id.split('-').map(Number),current=J.periods.find(p=>p.id===id);
-  const payload={id,tahun,bulan,
-    laporan:Object.prototype.hasOwnProperty.call(patch,'laporan')?patch.laporan:(current?.laporan??J.laporan??null),
-    settings:Object.prototype.hasOwnProperty.call(patch,'settings')?patch.settings:jpSetOut()};
-  const {data,error}=await sb.from('jaspro_periode').upsert(payload,{onConflict:'id'}).select('id,tahun,bulan,laporan,settings,updated_at').single();
-  jpStat(error?'Gagal menyimpan':'Tersimpan',error?'danger':'success');
-  if(error){jpToast('Gagal menyimpan periode '+jpPeriodLabel(id)+': '+error.message,'danger');return false;}
-  const ix=J.periods.findIndex(p=>p.id===id);if(ix<0)J.periods.push(data);else J.periods[ix]=data;
-  J.periods.sort((a,b)=>b.id.localeCompare(a.id));return true;
+  const [tahun, bulan] = id.split('-').map(Number);
+  const current = J.periods.find(p => p.id === id);
+  const payload = {
+    id, tahun, bulan,
+    laporan: Object.prototype.hasOwnProperty.call(patch, 'laporan') ? patch.laporan : (current?.laporan ?? null),
+    settings: Object.prototype.hasOwnProperty.call(patch, 'settings') ? patch.settings : (current?.settings || {})
+  };
+  jpStat('Menyimpan…', 'secondary');
+  const { data, error } = await sb.from('jaspro_periode')
+    .upsert(payload, { onConflict: 'id' })
+    .select('id,tahun,bulan,laporan,settings,updated_at').single();
+  jpStat(error ? 'Gagal menyimpan' : 'Tersimpan', error ? 'danger' : 'success');
+  if (error) {
+    jpToast('Gagal menyimpan periode ' + jpPeriodLabel(id) + ': ' + error.message, 'danger');
+    return false;
+  }
+  const ix = J.periods.findIndex(p => p.id === id);
+  if (ix < 0) J.periods.push(data); else J.periods[ix] = data;
+  J.periods.sort((a, b) => b.id.localeCompare(a.id));
+  return true;
+}
+async function jpSave(patch) {
+  if (Object.prototype.hasOwnProperty.call(patch, 'master')) {
+    jpStat('Menyimpan…', 'secondary');
+    const { error } = await sb.from('jaspro_data').upsert({ id: 1, master: patch.master }, { onConflict: 'id' });
+    jpStat(error ? 'Gagal menyimpan' : 'Tersimpan', error ? 'danger' : 'success');
+    if (error) {
+      jpToast('Gagal menyimpan Master Rekening: ' + error.message, 'danger');
+      return false;
+    }
+    J.master = patch.master;
+    return true;
+  }
+  return jpSavePeriod(jpPeriodId(J.set), patch);
+}
+function jpModalClass(name = '') {
+  const dialog = $('dlg');
+  dialog.classList.remove('jp-dialog-upload', 'jp-dialog-master', 'jp-dialog-settings');
+  if (name) dialog.classList.add(name);
+}
+
+async function jpBusy(btn, label, action) {
+  if (!btn || btn.disabled) return false;
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>' + esc(label || 'Menyimpan…');
+  try {
+    return await action();
+  } catch (error) {
+    jpToast('Proses tidak berhasil: ' + (error?.message || error), 'danger');
+    return false;
+  } finally {
+    if (btn.isConnected) {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      btn.innerHTML = original;
+    }
+  }
 }
 
 async function pageJaspro() {
+  const firstLoad = !J.on;
   $('view').innerHTML = `<div class="jp" id="jroot">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-      <div><h4 class="mb-1">Jaspro Transport</h4><p class="mb-0">Laporan Jasa Profesi dan Transport Penghulu per bulan, dengan arsip tahunan dan rincian nominal.</p></div>
-      <span id="jstat" class="badge bg-label-secondary">Memuat…</span></div>
-    <div id="jmsg"></div><div id="jsteps"></div><div id="jpanel">Memuat…</div></div>`;
-  if(!J.on||REFRESH_PAGE_DATA){
-    const [{data:masterData,error:masterError},{data:periods,error:periodError}]=await Promise.all([
-      sb.from('jaspro_data').select('master').eq('id',1).maybeSingle(),
-      sb.from('jaspro_periode').select('id,tahun,bulan,laporan,settings,updated_at').order('id',{ascending:false})
+    <div class="jp-page-head">
+      <div class="jp-page-title">
+        <h4 class="mb-1">Jaspro Transport</h4>
+        <p class="mb-0">Riwayat laporan bulanan, rincian pembayaran, dan pengaturan nominatif penghulu.</p>
+      </div>
+      <div class="jp-page-actions">
+        <button class="btn btn-primary" data-act="upload-open"><i class="bx bx-upload"></i> Upload laporan XLS</button>
+        <button class="btn btn-outline-secondary" data-act="master-open"><i class="bx bx-bank"></i> Master Rekening</button>
+        <button class="btn btn-outline-secondary" data-act="settings-open"><i class="bx bx-slider-alt"></i> Pejabat &amp; PPh</button>
+      </div>
+    </div>
+    <div id="jmsg"></div>
+    <div id="jpanel" aria-live="polite">Memuat riwayat…</div>
+  </div>`;
+  if (!J.on || REFRESH_PAGE_DATA) {
+    const selectedYear = firstLoad ? new Date().getFullYear() : J.historyYear;
+    const selectedPeriod = firstLoad ? '' : J.historySelected;
+    const [{ data: masterData, error: masterError }, { data: periods, error: periodError }] = await Promise.all([
+      sb.from('jaspro_data').select('master').eq('id', 1).maybeSingle(),
+      sb.from('jaspro_periode').select('id,tahun,bulan,laporan,settings,updated_at').order('id', { ascending: false })
     ]);
-    if(masterError)return $('jpanel').innerHTML=note('Gagal memuat Master Rekening: '+masterError.message);
-    if(periodError)return $('jpanel').innerHTML=note('Gagal memuat arsip Jaspro. Jalankan bop.sql versi terbaru di Supabase terlebih dahulu. Pesan: '+periodError.message);
-    const defaults=jpDef(),currentId=jpPeriodId(defaults);
-    Object.assign(J,{master:masterData?.master||[],periods:periods||[],on:true,historySelected:''});
-    jpLoadPeriod(currentId);
+    if (masterError) return $('jpanel').innerHTML = note('Gagal memuat Master Rekening: ' + masterError.message);
+    if (periodError) return $('jpanel').innerHTML = note('Gagal memuat arsip Jaspro. Jalankan bop.sql versi terbaru di Supabase terlebih dahulu. Pesan: ' + periodError.message);
+    const defaults = jpDef(), currentId = jpPeriodId(defaults);
+    const nextPeriods = periods || [];
+    const stillExists = nextPeriods.some(p => p.id === selectedPeriod && p.laporan);
+    Object.assign(J, {
+      master: masterData?.master || [],
+      periods: nextPeriods,
+      on: true,
+      historyYear: selectedYear,
+      historySelected: stillExists ? selectedPeriod : '',
+      showPreview: false
+    });
+    jpLoadPeriod(stillExists ? selectedPeriod : currentId);
   }
-  jpStat('Tersimpan','success');
-  const r=$('jroot');r.onclick=jpClick;r.onchange=jpChange;r.oninput=jpInput;
-  r.ondragover=e=>{if(e.target.closest('.jp-drop'))e.preventDefault();};
-  r.ondrop=e=>{if(e.target.closest('.jp-drop')){e.preventDefault();jpLaporan(e.dataTransfer.files[0]);}};
+  jpStat('Tersimpan', 'success');
+  const root = $('jroot');
+  root.onclick = jpClick;
+  root.onchange = jpChange;
+  root.oninput = jpInput;
   jpRender();
 }
 
 function jpRender() {
-  const done = { input: J.laporan?.rows?.length, master: J.master.length, proses: J.rows, riwayat: J.periods.some(p => p.laporan) };
-  const S = [['input', 'Input Laporan', 'Pilih periode & unggah'], ['master', 'Master Rekening', 'Nama &amp; nomor rekening'], ['proses', 'Proses &amp; Unduh', 'Cocokkan lalu unduh'], ['riwayat', 'Riwayat Tahunan', 'Rekap &amp; detail nominal']];
-  $('jsteps').innerHTML = `<div class="card mb-4"><div class="card-body py-2"><div class="jp-steps">${S.map(([k, t, s], i) =>
-    `<button class="jp-step${J.tab === k ? ' on' : ''}${done[k] ? ' done' : ''}" data-act="tab" data-tab="${k}"><span class="n">${done[k] ? '<i class="bx bx-check"></i>' : i + 1}</span><span>${t}<small>${s}</small></span></button>`).join('')}</div></div></div>`;
-  if (J.tab === 'proses') jpUrutRiwayat();
-  $('jpanel').innerHTML = { input: pIn, master: pMa, proses: pPr, riwayat: pRiwayat }[J.tab]();
-  if (J.tab === 'proses') { jpProcBtn(); jpReview(); }
+  const panel = $('jpanel');
+  if (!panel) return;
+  const selected = J.historySelected ? J.periods.find(p => p.id === J.historySelected && p.laporan) : null;
+  if (J.historySelected && !selected) {
+    J.historySelected = '';
+    J.showPreview = false;
+  }
+  panel.innerHTML = selected ? jpDetailPeriode(selected) : pRiwayat();
 }
 
 /* ---- Langkah 1: Input Laporan Nominatif ---- */
@@ -1645,29 +1714,402 @@ const pIn = () => {
       <tbody>${R.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.nama)}</td><td>${esc(r.kua)}</td><td>${esc(r.nip)}</td><td>${esc(r.golongan)}</td>${bt ? `<td class="text-nowrap">${JX.tglSah(r.tanggal) ? JX.tglID(r.tanggal) : '<span class="text-body-secondary">–</span>'}</td>` : ''}<td class="text-end">${esc(r.jumlahPeristiwa)}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(r.jasproTotalSumber || 0))}</td><td class="text-end text-nowrap">Rp ${rp(r.jumlahPeristiwa>0?Math.round(r.jasproTotalSumber/r.jumlahPeristiwa):0)}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(r.transportTotalSumber || 0))}</td><td class="text-end text-nowrap">Rp ${rp(r.jumlahPeristiwa>0?Math.round(r.transportTotalSumber/r.jumlahPeristiwa):0)}</td><td class="text-end text-nowrap">${r.jumlahDiterimaSumber == null ? "–" : "Rp " + rp(Math.round(r.jumlahDiterimaSumber))}</td></tr>`).join('')}</tbody></table></div>` : ''}
   </div></div>`;
 };
-async function jpLaporan(f) {
-  if(!f)return;
-  if(!/\.xlsx$/i.test(f.name))return jpToast('Format file harus .xlsx','danger');
-  const id=jpPeriodId(J.set);if(!id)return jpToast('Pilih bulan dan tahun laporan yang sah.','danger');
-  jpStat('Membaca file…','secondary');
-  let r;try{await jpX();r=await JX.parseLaporanFile(f);}catch(e){r={ok:false,error:e.message};}
-  if(r.ok&&r.rows.length>5000)r={ok:false,error:'Maksimal 5.000 baris per laporan.'};
-  if(!r.ok){jpStat('Tersimpan','success');return $('jmsg').innerHTML=note(r.error);}
-  const duplicates=jpDuplikatJadwal(r.rows);
-  if(duplicates.length){
-    jpStat('Duplikasi ditemukan','danger');
-    const sample=duplicates.slice(0,8).map(d=>`Baris ${d.baris} memiliki jadwal ganda dengan baris ${d.pertama} (${esc(d.nama)} · ${esc(d.tanggal?JX.tglID(d.tanggal):'tanpa tanggal')}).`).join('<br>');
-    return $('jmsg').innerHTML=note(`Ditemukan ${duplicates.length} jadwal duplikat pada file. Data tidak disimpan. ${sample}`,'danger');
+async function jpLaporan(file, options = {}) {
+  if (!file) return false;
+  if (!/\.xlsx$/i.test(file.name)) {
+    jpToast('Format file harus .xlsx.', 'danger');
+    return false;
   }
-  const nextReport={fileName:f.name,rows:r.rows,tanggalTakSah:r.tanggalTakSah||0},existing=J.periods.find(p=>p.id===id);
-  const save=async()=>{
-    const ok=await jpSave({laporan:nextReport,settings:jpSetOut()});if(!ok)return;
-    J.laporan=nextReport;J.rows=null;J.stale=true;J.periodId=id;jpRender();
-    const bt=r.rows.filter(x=>x.tanggal).length;
-    $('jmsg').innerHTML=note(`${r.rows.length} baris dimuat dari "${esc(f.name)}" untuk ${esc(jpPeriodLabel(id))}${r.skipped?` (${r.skipped} baris jumlah dilewati)`:''}${bt?`, ${bt} di antaranya bertanggal`:''}. ${existing?.laporan?'Arsip bulan ini berhasil diperbarui; arsip bulan lainnya tetap tersimpan.':'Arsip periode berhasil dibuat.'}`,'success');
+  const id = options.periodId || jpPeriodId(J.set);
+  if (!id) return jpToast('Bulan dan tahun laporan tidak sah.', 'danger'), false;
+  const [year, month] = id.split('-').map(Number);
+  const existing = J.periods.find(p => p.id === id);
+  const settings = options.settings
+    ? jpMuatSet(options.settings)
+    : id === J.periodId ? jpMuatSet(jpSetOut()) : jpMuatSet(existing?.settings);
+  settings.tahun = year;
+  settings.bulan = JX.BULAN_LIST[month - 1];
+
+  return jpBusy(options.button, 'Menyimpan laporan…', async () => {
+    jpStat('Membaca file…', 'secondary');
+    let parsed;
+    try {
+      await jpX();
+      parsed = await JX.parseLaporanFile(file);
+    } catch (error) {
+      parsed = { ok: false, error: error.message };
+    }
+    if (parsed.ok && parsed.rows.length > 5000) {
+      parsed = { ok: false, error: 'Maksimal 5.000 baris per laporan.' };
+    }
+    if (!parsed.ok) {
+      jpStat('Tersimpan', 'success');
+      jpToast(parsed.error, 'danger');
+      return false;
+    }
+    const duplicates = jpDuplikatJadwal(parsed.rows);
+    if (duplicates.length) {
+      jpStat('Duplikasi ditemukan', 'danger');
+      const sample = duplicates.slice(0, 8).map(d =>
+        `Baris ${d.baris} memiliki jadwal ganda dengan baris ${d.pertama} (${esc(d.nama)} · ${esc(d.tanggal ? JX.tglID(d.tanggal) : 'tanpa tanggal')}).`
+      ).join('<br>');
+      jpToast(`Ditemukan ${duplicates.length} jadwal duplikat. Data tidak disimpan. ${sample.replace(/<br>/g, ' ')}`, 'danger');
+      return false;
+    }
+    const nextReport = { fileName: file.name, rows: parsed.rows, tanggalTakSah: parsed.tanggalTakSah || 0 };
+    const save = async () => {
+      const ok = await jpSavePeriod(id, { laporan: nextReport, settings });
+      if (!ok) return false;
+      J.historyYear = year;
+      J.historySelected = '';
+      J.showPreview = false;
+      J.periodId = id;
+      J.set = jpMuatSet(settings);
+      J.laporan = nextReport;
+      J.rows = null;
+      J.stale = false;
+      options.dialog?.close();
+      jpRender();
+      const dated = parsed.rows.filter(row => JX.tglSah(row.tanggal)).length;
+      $('jmsg').innerHTML = note(
+        `${parsed.rows.length} baris berhasil disimpan untuk ${esc(jpPeriodLabel(id))}.${parsed.skipped ? ' ' + parsed.skipped + ' baris jumlah dilewati.' : ''}${dated ? ' ' + dated + ' baris memiliki tanggal.' : ''} ${existing?.laporan ? 'Arsip periode ini telah diperbarui; periode lain tetap tersimpan.' : 'Arsip periode baru berhasil dibuat.'}`,
+        'success'
+      );
+      return true;
+    };
+    if (existing?.laporan) {
+      jpModalClass('jp-dialog-upload');
+      jpDlg(`<h5 class="mb-1">Perbarui arsip ${esc(jpPeriodLabel(id))}?</h5>
+        <p class="text-body-secondary">Laporan yang sudah tersimpan pada periode ini akan diganti dengan file baru. Arsip periode lain tidak berubah.</p>
+        <div class="d-flex justify-content-end gap-2">
+          <button class="btn btn-outline-secondary" data-cancel-upload>Kembali</button>
+          <button class="btn btn-primary" data-confirm-upload><i class="bx bx-save"></i> Ganti dan simpan</button>
+        </div>`,
+      dialog => {
+        dialog.classList.add('jp-dialog-upload');
+        dialog.querySelector('[data-cancel-upload]').onclick = () => jpUploadDialog(id);
+        dialog.querySelector('[data-confirm-upload]').onclick = async event => {
+          await jpBusy(event.currentTarget, 'Menyimpan…', save);
+        };
+      });
+      return true;
+    }
+    return save();
+  });
+}
+
+/* ---- Dialog pengelolaan Jaspro ---- */
+function jpUploadDialog(periodId) {
+  jpModalClass('jp-dialog-upload');
+  const id = periodId || J.periodId || jpPeriodId(jpDef());
+  const [year, month] = id.split('-').map(Number);
+  const period = J.periods.find(p => p.id === id);
+  jpDlg(`<h5 class="mb-1">Upload laporan XLS</h5>
+    <p class="text-body-secondary mb-3">Pilih periode dan file laporan nominatif (.xlsx). Laporan tersimpan per bulan sehingga tidak menimpa periode lain.</p>
+    <div class="row g-3 mb-3">
+      <div class="col-sm-6"><label class="form-label" for="jp-upload-month">Bulan laporan</label>
+        <select id="jp-upload-month" class="form-select">${JX.BULAN_LIST.map((m, i) => `<option value="${i + 1}"${i + 1 === month ? ' selected' : ''}>${m[0] + m.slice(1).toLowerCase()}</option>`).join('')}</select>
+      </div>
+      <div class="col-sm-6"><label class="form-label" for="jp-upload-year">Tahun laporan</label>
+        <input id="jp-upload-year" class="form-control" type="number" min="1900" max="2200" step="1" value="${year}">
+      </div>
+    </div>
+    <label class="jp-upload-pick" for="jp-upload-file">
+      <span class="jp-upload-symbol"><i class="bx bx-file"></i></span>
+      <strong id="jp-upload-name">Pilih file laporan XLS</strong>
+      <small>Format .xlsx · Maksimal 5.000 baris</small>
+    </label>
+    <input id="jp-upload-file" type="file" accept=".xlsx" hidden>
+    ${period?.laporan ? '<div class="alert alert-warning py-2 mt-3 mb-0">Periode ini sudah memiliki arsip. Simpan akan meminta konfirmasi sebelum menggantinya.</div>' : ''}
+    <div class="d-flex justify-content-end gap-2 mt-4">
+      <button class="btn btn-outline-secondary" data-x>Batal</button>
+      <button class="btn btn-primary" data-upload-save disabled><i class="bx bx-save"></i> Simpan laporan</button>
+    </div>`,
+  d => {
+    d.classList.remove('jp-dialog-master', 'jp-dialog-settings');
+    d.classList.add('jp-dialog-upload');
+    d.querySelector('[data-x]').onclick = () => d.close();
+    const input = d.querySelector('#jp-upload-file');
+    const saveButton = d.querySelector('[data-upload-save]');
+    input.onchange = () => {
+      const file = input.files?.[0];
+      d.querySelector('#jp-upload-name').textContent = file ? file.name : 'Pilih file laporan XLS';
+      saveButton.disabled = !file;
+    };
+    saveButton.onclick = async () => {
+      const file = input.files?.[0];
+      const targetYear = Number(d.querySelector('#jp-upload-year').value);
+      const targetMonth = Number(d.querySelector('#jp-upload-month').value);
+      if (!Number.isInteger(targetYear) || targetYear < 1900 || targetYear > 2200) {
+        jpToast('Tahun harus berupa angka 1900 sampai 2200.', 'warning');
+        return;
+      }
+      const targetId = String(targetYear).padStart(4, '0') + '-' + String(targetMonth).padStart(2, '0');
+      await jpLaporan(file, { periodId: targetId, dialog: d, button: saveButton });
+    };
+  });
+}
+
+function jpMasterDialog(preserve = false) {
+  jpModalClass('jp-dialog-master');
+  if (!preserve || !Array.isArray(J.masterDraft)) J.masterDraft = J.master.map(m => ({ ...m }));
+  const rows = J.masterDraft.map((m, i) => `<tr>
+    <td><input class="form-control form-control-sm" data-mi="${i}" data-mf="nama" value="${esc(m.nama)}" aria-label="Nama penghulu baris ${i + 1}"></td>
+    <td><input class="form-control form-control-sm" data-mi="${i}" data-mf="namaPemilik" value="${esc(m.namaPemilik || '')}" aria-label="Nama pemilik rekening baris ${i + 1}"></td>
+    <td><input class="form-control form-control-sm" data-mi="${i}" data-mf="noRekening" value="${esc(m.noRekening)}" aria-label="Nomor rekening baris ${i + 1}"></td>
+    <td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger" data-master-remove="${i}" aria-label="Hapus baris ${i + 1}"><i class="bx bx-trash"></i></button></td>
+  </tr>`).join('');
+  jpDlg(`<h5 class="mb-1">Master Rekening</h5>
+    <p class="text-body-secondary mb-3">Atur nama penghulu dan nomor rekening. Pencocokan nama digunakan saat membuka rincian laporan.</p>
+    <div class="jp-master-toolbar">
+      <span class="small text-body-secondary">${J.masterDraft.length} data rekening</span>
+      <div class="d-flex flex-wrap gap-2">
+        <input id="jp-master-file" type="file" accept=".xlsx" hidden>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-master-import><i class="bx bx-upload"></i> Impor XLS</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-master-export><i class="bx bx-download"></i> Ekspor XLS</button>
+        <button type="button" class="btn btn-sm btn-outline-primary" data-master-add><i class="bx bx-plus"></i> Tambah baris</button>
+      </div>
+    </div>
+    <div class="jp-master-table-wrap">
+      <table class="table table-sm table-hover align-middle mb-0">
+        <thead><tr><th>Nama penghulu</th><th>Nama pemilik rekening</th><th>Nomor rekening</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="4" class="text-center text-body-secondary py-4">Belum ada data. Tambahkan baris atau impor file Excel.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div id="jp-master-error" class="small text-danger mt-2" role="alert"></div>
+    <div class="d-flex justify-content-between align-items-center gap-2 mt-4">
+      <button class="btn btn-outline-secondary" data-x>Batal</button>
+      <button class="btn btn-primary" data-master-save><i class="bx bx-save"></i> Simpan Master Rekening</button>
+    </div>`,
+  d => {
+    d.classList.remove('jp-dialog-upload', 'jp-dialog-settings');
+    d.classList.add('jp-dialog-master');
+    d.onclick = async e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-x')) return d.close();
+      if (button.hasAttribute('data-master-add')) {
+        J.masterDraft.push({ id: 'm_' + Date.now() + '_' + Math.floor(Math.random() * 1e6), nama: '', namaPemilik: '', noRekening: '' });
+        jpMasterDialog(true);
+        d.querySelector('[data-mi="' + (J.masterDraft.length - 1) + '"][data-mf="nama"]')?.focus();
+      } else if (button.hasAttribute('data-master-remove')) {
+        J.masterDraft.splice(Number(button.getAttribute('data-master-remove')), 1);
+        jpMasterDialog(true);
+      } else if (button.hasAttribute('data-master-import')) {
+        d.querySelector('#jp-master-file').click();
+      } else if (button.hasAttribute('data-master-export')) {
+        jpMExp(J.masterDraft);
+      } else if (button.hasAttribute('data-master-save')) {
+        const cleaned = J.masterDraft.map(m => ({
+          id: m.id || ('m_' + Date.now() + '_' + Math.floor(Math.random() * 1e6)),
+          nama: String(m.nama || '').trim(),
+          namaPemilik: String(m.namaPemilik || '').trim() || String(m.nama || '').trim(),
+          noRekening: String(m.noRekening || '').trim()
+        }));
+        const invalid = cleaned.findIndex(m => !m.nama || !m.noRekening);
+        if (invalid >= 0) {
+          d.querySelector('#jp-master-error').textContent = 'Nama penghulu dan nomor rekening wajib diisi pada baris ' + (invalid + 1) + '.';
+          d.querySelector('[data-mi="' + invalid + '"][data-mf="' + (!cleaned[invalid].nama ? 'nama' : 'noRekening') + '"]')?.focus();
+          return;
+        }
+        await jpBusy(button, 'Menyimpan…', async () => {
+          const ok = await jpSave({ master: cleaned });
+          if (!ok) return false;
+          J.masterDraft = null;
+          J.stale = true;
+          d.close();
+          jpRender();
+          jpToast('Master Rekening berhasil disimpan.');
+          return true;
+        });
+      }
+    };
+    d.oninput = e => {
+      const input = e.target;
+      if (input.dataset.mi == null || !input.dataset.mf) return;
+      const row = J.masterDraft[Number(input.dataset.mi)];
+      if (row) row[input.dataset.mf] = input.value;
+    };
+    d.onchange = async e => {
+      if (e.target.id !== 'jp-master-file') return;
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!/\.xlsx$/i.test(file.name)) return jpToast('Format file harus .xlsx.', 'danger');
+      let parsed;
+      try { await jpX(); parsed = await JX.parseMasterFile(file); }
+      catch (error) { parsed = { ok: false, error: error.message }; }
+      if (!parsed.ok) return jpToast(parsed.error, 'danger');
+      const merge = () => {
+        const index = JX.buildMasterIndex(J.masterDraft);
+        let added = 0, updated = 0;
+        parsed.entries.forEach(entry => {
+          const matches = index[JX.normalizeCoreName(entry.nama)];
+          if (matches?.length === 1) {
+            Object.assign(matches[0], { nama: entry.nama, namaPemilik: entry.namaPemilik, noRekening: entry.noRekening });
+            updated++;
+          } else {
+            J.masterDraft.push(entry);
+            added++;
+          }
+        });
+        jpMasterDialog(true);
+        jpToast(added + ' data ditambahkan, ' + updated + ' data diperbarui.', 'success');
+      };
+      const replace = () => {
+        J.masterDraft = parsed.entries.map(({ id, nama, namaPemilik, noRekening }) => ({
+          id: id || ('m_' + Date.now() + '_' + Math.floor(Math.random() * 1e6)), nama, namaPemilik, noRekening
+        }));
+        jpMasterDialog(true);
+        jpToast('Data Master Rekening diganti dari file.', 'success');
+      };
+      jpModalClass('jp-dialog-settings');
+      jpDlg(`<h5 class="mb-2">Impor ${parsed.entries.length} data rekening</h5>
+        <p>${J.masterDraft.length ? 'Pilih apakah data dari “' + esc(file.name) + '” akan digabungkan atau mengganti seluruh isi Master Rekening.' : 'Data dari “' + esc(file.name) + '” akan ditambahkan.'}</p>
+        <div class="d-grid gap-2">
+          <button class="btn btn-primary" data-merge>Gabungkan data</button>
+          ${J.masterDraft.length ? '<button class="btn btn-outline-danger" data-replace>Ganti seluruh data</button>' : ''}
+          <button class="btn btn-outline-secondary" data-x>Kembali</button>
+        </div>`,
+      confirm => {
+        confirm.classList.add('jp-dialog-settings');
+        confirm.querySelector('[data-x]').onclick = () => jpMasterDialog(true);
+        confirm.querySelector('[data-merge]').onclick = () => merge();
+        confirm.querySelector('[data-replace]')?.addEventListener('click', () => {
+          jpModalClass('jp-dialog-settings');
+        jpDlg(`<h5 class="mb-1">Ganti seluruh Master Rekening?</h5>
+          <p class="text-body-secondary">Seluruh daftar yang sedang diedit akan diganti dengan ${parsed.entries.length} data dari file. Perubahan ini belum dikirim ke server sampai Anda menekan Simpan.</p>
+          <div class="d-flex justify-content-end gap-2">
+            <button class="btn btn-outline-secondary" data-cancel-replace>Kembali</button>
+            <button class="btn btn-danger" data-confirm-replace>Ganti data</button>
+          </div>`,
+        confirm => {
+          confirm.querySelector('[data-cancel-replace]').onclick = () => jpMasterDialog(true);
+          confirm.querySelector('[data-confirm-replace]').onclick = replace;
+        });
+        });
+      });
+    };
+  });
+}
+
+function jpMExp(entries = J.master) {
+  if (!entries.length) return jpToast('Belum ada data untuk diekspor.', 'warning');
+  jpX().then(() => {
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('MASTER');
+    ws.columns = [{ width: 5 }, { width: 32 }, { width: 26 }, { width: 20 }];
+    ws.addRow(['No', 'Nama', 'NamaPemilik', 'NomorRekening']).font = { bold: true };
+    entries.slice().sort((a, b) => a.nama.localeCompare(b.nama, 'id')).forEach((m, i) => {
+      ws.addRow([i + 1, m.nama, m.namaPemilik, m.noRekening]).getCell(4).numFmt = '@';
+    });
+    return JX.downloadWorkbook(wb, 'MASTER_REKENING.xlsx');
+  }).then(() => jpToast('Master Rekening diekspor.')).catch(error => jpToast(error.message, 'danger'));
+}
+
+function jpSettingsCollect(dialog) {
+  const values = { ...J.settingsDraft.values };
+  dialog.querySelectorAll('[data-setting]').forEach(input => {
+    const key = input.dataset.setting;
+    values[key] = key.startsWith('pph') ? Number(input.value || 0) : input.value.trim();
+  });
+  return values;
+}
+
+function jpSettingsDialog(periodId) {
+  const id = periodId || J.periodId || jpPeriodId(jpDef());
+  const record = J.periods.find(p => p.id === id);
+  J.settingsDraft = {
+    periodId: id,
+    values: jpMuatSet(record?.settings),
+    cache: {}
   };
-  if(existing?.laporan)jpAsk('Perbarui arsip '+jpPeriodLabel(id)+'?','Laporan lama pada periode ini akan diganti dengan file baru. Data periode lain tidak akan berubah.','Perbarui Periode',save,true);
-  else save();
+  jpSettingsDialogRender();
+}
+
+function jpSettingsDialogRender() {
+  jpModalClass('jp-dialog-settings');
+  const state = J.settingsDraft;
+  const [year, month] = state.periodId.split('-').map(Number);
+  const value = state.values;
+  jpDlg(`<h5 class="mb-1">Pejabat &amp; PPh</h5>
+    <p class="text-body-secondary mb-3">Pengaturan disimpan bersama periode yang dipilih agar tanda tangan dan tarif PPh mengikuti laporan bulan tersebut.</p>
+    <div class="row g-3 mb-4">
+      <div class="col-sm-6"><label class="form-label" for="jp-setting-month">Bulan laporan</label>
+        <select id="jp-setting-month" class="form-select">${JX.BULAN_LIST.map((m, i) => `<option value="${i + 1}"${i + 1 === month ? ' selected' : ''}>${m[0] + m.slice(1).toLowerCase()}</option>`).join('')}</select>
+      </div>
+      <div class="col-sm-6"><label class="form-label" for="jp-setting-year">Tahun laporan</label>
+        <input id="jp-setting-year" class="form-control" type="number" min="1900" max="2200" step="1" value="${year}">
+      </div>
+    </div>
+    <h6 class="mb-2">Tarif PPh Jasa Profesi (%)</h6>
+    <p class="small text-body-secondary">PPh dipotong dari Jaspro. Transport tidak dikenakan PPh.</p>
+    <div class="row g-3 mb-4">
+      ${[['pphII', 'PNS Golongan II'], ['pphIII', 'PNS Golongan III'], ['pphIV', 'PNS Golongan IV'], ['pphPPPK', 'PPPK']].map(([key, label]) => `<div class="col-6 col-lg-3"><label class="form-label" for="jp-${key}">${label}</label><input id="jp-${key}" class="form-control" type="number" min="0" max="100" step="0.01" data-setting="${key}" value="${esc(value[key])}"></div>`).join('')}
+    </div>
+    <h6 class="mb-2">Pejabat penandatangan</h6>
+    <div class="row g-3">
+      ${[['kpa', 'Kuasa Pengguna Anggaran'], ['ppk', 'Pejabat Pembuat Komitmen'], ['bendahara', 'Bendahara']].map(([prefix, label]) => `<div class="col-lg-4"><div class="jp-signatory-card"><div class="fw-semibold mb-2">${label}</div>
+        <label class="form-label" for="jp-${prefix}-jabatan">Jabatan</label><input id="jp-${prefix}-jabatan" class="form-control mb-2" data-setting="${prefix}Jabatan" value="${esc(value[prefix + 'Jabatan'])}">
+        <label class="form-label" for="jp-${prefix}-nama">Nama</label><input id="jp-${prefix}-nama" class="form-control mb-2" data-setting="${prefix}Nama" value="${esc(value[prefix + 'Nama'])}">
+        <label class="form-label" for="jp-${prefix}-nip">NIP</label><input id="jp-${prefix}-nip" class="form-control" data-setting="${prefix}Nip" value="${esc(value[prefix + 'Nip'])}">
+      </div></div>`).join('')}
+      <div class="col-12"><label class="form-label" for="jp-setting-place">Tempat &amp; tanggal</label><input id="jp-setting-place" class="form-control" data-setting="tempatTanggal" value="${esc(value.tempatTanggal)}" placeholder="Indramayu, 30 November 2026"></div>
+    </div>
+    <div class="d-flex justify-content-end gap-2 mt-4">
+      <button class="btn btn-outline-secondary" data-x>Batal</button>
+      <button class="btn btn-primary" data-settings-save><i class="bx bx-save"></i> Simpan pengaturan</button>
+    </div>`,
+  d => {
+    d.classList.remove('jp-dialog-upload', 'jp-dialog-master');
+    d.classList.add('jp-dialog-settings');
+    d.querySelector('[data-x]').onclick = () => { J.settingsDraft = null; d.close(); };
+    d.onchange = e => {
+      if (!['jp-setting-month', 'jp-setting-year'].includes(e.target.id)) return;
+      const currentValues = jpSettingsCollect(d);
+      J.settingsDraft.cache[J.settingsDraft.periodId] = currentValues;
+      const nextYear = Number(d.querySelector('#jp-setting-year').value);
+      const nextMonth = Number(d.querySelector('#jp-setting-month').value);
+      if (!Number.isInteger(nextYear) || nextYear < 1900 || nextYear > 2200 || !Number.isInteger(nextMonth) || nextMonth < 1 || nextMonth > 12) {
+        jpToast('Periode harus berupa bulan dan tahun yang sah.', 'warning');
+        return;
+      }
+      const nextId = String(nextYear).padStart(4, '0') + '-' + String(nextMonth).padStart(2, '0');
+      const cached = J.settingsDraft.cache[nextId];
+      const nextRecord = J.periods.find(p => p.id === nextId);
+      J.settingsDraft.periodId = nextId;
+      J.settingsDraft.values = cached || jpMuatSet(nextRecord?.settings);
+      J.settingsDraft.values.tahun = nextYear;
+      J.settingsDraft.values.bulan = JX.BULAN_LIST[nextMonth - 1];
+      jpSettingsDialogRender();
+    };
+    d.onclick = async e => {
+      const button = e.target.closest('[data-settings-save]');
+      if (!button) return;
+      const targetId = J.settingsDraft.periodId;
+      const values = jpSettingsCollect(d);
+      const [targetYear, targetMonth] = targetId.split('-').map(Number);
+      values.tahun = targetYear;
+      values.bulan = JX.BULAN_LIST[targetMonth - 1];
+      const invalid = ['pphII', 'pphIII', 'pphIV', 'pphPPPK'].some(key =>
+        !Number.isFinite(values[key]) || values[key] < 0 || values[key] > 100
+      );
+      if (invalid) return jpToast('Tarif PPh harus berupa angka 0 sampai 100 persen.', 'warning');
+      await jpBusy(button, 'Menyimpan…', async () => {
+        const ok = await jpSavePeriod(targetId, { settings: values });
+        if (!ok) return false;
+        if (J.periodId === targetId) {
+          J.set = jpMuatSet(values);
+          J.rows = null;
+          J.showPreview = false;
+        }
+        J.settingsDraft = null;
+        d.close();
+        jpRender();
+        jpToast('Pengaturan Pejabat & PPh berhasil disimpan.');
+        return true;
+      });
+    };
+  });
 }
 
 /* ---- Langkah 2: Master Rekening ---- */
@@ -1750,43 +2192,161 @@ async function jpMExp() {
   } catch (e) { jpToast(e.message, 'danger'); }
 }
 
-/* ---- Riwayat historis Jaspro Transport ---- */
+/* ---- Riwayat historis Jaspro Transport: halaman utama + tampilan detail ---- */
 function pRiwayat() {
-  const years=[...new Set([...J.periods.filter(p=>p.laporan).map(p=>Number(p.tahun)),Number(J.set.tahun)])].filter(Number.isFinite).sort((a,b)=>b-a);
-  if(!years.includes(Number(J.historyYear)))J.historyYear=years[0]||new Date().getFullYear();
-  const records=J.periods.filter(p=>p.laporan&&Number(p.tahun)===Number(J.historyYear)).sort((a,b)=>a.bulan-b.bulan);
-  const sums=records.map(p=>({period:p,...jpHitung(p.laporan,jpMuatSet(p.settings))}));
-  const total=k=>sums.reduce((n,x)=>n+x[k],0);
-  const selected=J.periods.find(p=>p.id===J.historySelected);
-  return `<div class="card mb-4"><div class="card-body">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <div><h5 class="mb-1">Riwayat Tahunan Jaspro Transport</h5><p class="text-body-secondary mb-0">Rekap nominal dari seluruh laporan bulanan yang tersimpan.</p></div>
-      <div><label class="form-label mb-1">Tahun</label><select class="form-select" data-history-year>${years.map(y=>`<option value="${y}"${Number(y)===Number(J.historyYear)?' selected':''}>${y}</option>`).join('')}</select></div>
+  const year = Number(J.historyYear) || new Date().getFullYear();
+  const records = J.periods
+    .filter(p => p.laporan && Number(p.tahun) === year)
+    .sort((a, b) => a.bulan - b.bulan);
+  const sums = records.map(period => ({ period, ...jpHitung(period.laporan, jpMuatSet(period.settings)) }));
+  const total = key => sums.reduce((n, x) => n + (Number(x[key]) || 0), 0);
+  const money = value => 'Rp ' + rp(Math.round(value || 0));
+  return `<section class="card jp-history-card">
+    <div class="card-body">
+      <div class="jp-history-head">
+        <div>
+          <h5 class="mb-1">Riwayat Tahunan Jaspro Transport</h5>
+          <p class="text-body-secondary mb-0">Pilih tahun untuk melihat laporan bulanan dan rincian pembayaran.</p>
+        </div>
+        <div class="jp-year-control">
+          <label class="form-label mb-1" for="jp-history-year">Tahun laporan</label>
+          <input id="jp-history-year" class="form-control" type="number" min="1900" max="2200" step="1"
+            data-history-year value="${esc(year)}" aria-label="Tahun laporan">
+        </div>
+      </div>
+      ${records.length ? `
+        <div class="row g-3 mb-4">
+          ${jpCard('bx-wallet', 'primary', money(total('jaspro')), 'Total Jaspro bersih')}
+          ${jpCard('bx-bus', 'info', money(total('transport')), 'Total Transport')}
+          ${jpCard('bx-calculator', 'success', money(total('total')), 'Total diterima')}
+          ${jpCard('bx-calendar-check', 'warning', total('peristiwa'), 'Total peristiwa')}
+        </div>
+        <div class="jp-table-wrap">
+          <table class="table table-hover align-middle mb-0 jp-history-table">
+            <thead><tr>
+              <th>Bulan</th><th class="text-end">Baris</th><th class="text-end">Peristiwa</th>
+              <th class="text-end">Jaspro bruto</th><th class="text-end">PPh</th>
+              <th class="text-end">Jaspro bersih</th><th class="text-end">Transport</th>
+              <th class="text-end">Total diterima</th><th class="text-end">Aksi</th>
+            </tr></thead>
+            <tbody>${sums.map(x => `<tr>
+              <td class="fw-semibold">${esc(JX.BULAN_LIST[x.period.bulan - 1])}</td>
+              <td class="text-end">${x.rows.length}</td><td class="text-end">${x.peristiwa}</td>
+              <td class="text-end text-nowrap">${money(x.jasproBruto)}</td>
+              <td class="text-end text-nowrap">${money(x.pph)}</td>
+              <td class="text-end text-nowrap">${money(x.jaspro)}</td>
+              <td class="text-end text-nowrap">${money(x.transport)}</td>
+              <td class="text-end text-nowrap fw-semibold">${money(x.total)}</td>
+              <td class="text-end text-nowrap">
+                <button class="btn btn-sm btn-primary" data-act="hdetail" data-id="${esc(x.period.id)}">Detail</button>
+                <button class="btn btn-sm btn-outline-secondary" data-act="hedit" data-id="${esc(x.period.id)}" title="Unggah ulang periode ini" aria-label="Unggah ulang ${esc(jpPeriodLabel(x.period.id))}"><i class="bx bx-upload"></i></button>
+                <button class="btn btn-sm btn-outline-danger" data-act="hdel" data-id="${esc(x.period.id)}" title="Hapus arsip periode" aria-label="Hapus ${esc(jpPeriodLabel(x.period.id))}"><i class="bx bx-trash"></i></button>
+              </td>
+            </tr>`).join('')}</tbody>
+            <tfoot><tr class="fw-bold">
+              <td colspan="2">TOTAL ${year}</td><td class="text-end">${total('peristiwa')}</td>
+              <td class="text-end text-nowrap">${money(total('jasproBruto'))}</td>
+              <td class="text-end text-nowrap">${money(total('pph'))}</td>
+              <td class="text-end text-nowrap">${money(total('jaspro'))}</td>
+              <td class="text-end text-nowrap">${money(total('transport'))}</td>
+              <td class="text-end text-nowrap">${money(total('total'))}</td><td></td>
+            </tr></tfoot>
+          </table>
+        </div>` : `
+        <div class="jp-empty">
+          <div class="jp-empty-icon"><i class="bx bx-folder-open"></i></div>
+          <h6 class="mb-1">Belum ada laporan pada tahun ${year}</h6>
+          <p class="text-body-secondary mb-3">Arsip untuk tahun ini masih kosong. Unggah laporan XLS untuk mulai mencatat periode bulanan.</p>
+          <button class="btn btn-primary" data-act="upload-open"><i class="bx bx-upload"></i> Upload laporan XLS</button>
+        </div>`}
     </div>
-    ${records.length?`<div class="row g-3 mb-4">
-      ${jpCard('bx-wallet','primary','Rp '+rp(Math.round(total('jaspro'))),'Total Jaspro bersih')}
-      ${jpCard('bx-bus','info','Rp '+rp(Math.round(total('transport'))),'Total Transport')}
-      ${jpCard('bx-calculator','success','Rp '+rp(Math.round(total('total'))),'Total nominal diterima')}
-      ${jpCard('bx-calendar-check','warning',total('peristiwa'),'Total peristiwa')}
-    </div>
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Bulan</th><th class="text-end">Baris</th><th class="text-end">Peristiwa</th><th class="text-end">Jaspro bruto</th><th class="text-end">Transport bruto</th><th class="text-end">Total bruto</th><th class="text-end">Aksi</th></tr></thead><tbody>
-      ${sums.map(x=>`<tr><td class="fw-semibold">${esc(JX.BULAN_LIST[x.period.bulan-1])}</td><td class="text-end">${x.rows.length}</td><td class="text-end">${x.peristiwa}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(x.jasproBruto))}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(x.transport))}</td><td class="text-end text-nowrap fw-semibold">Rp ${rp(Math.round(x.jasproBruto+x.transport))}</td><td class="text-end text-nowrap">
-        <button class="btn btn-sm btn-outline-primary" data-act="hdetail" data-id="${x.period.id}">${J.historySelected===x.period.id?'Tutup':'Detail'}</button>
-        <button class="btn btn-sm btn-outline-secondary" data-act="hedit" data-id="${x.period.id}" title="Buka periode untuk unggah ulang"><i class="bx bx-edit"></i></button>
-        <button class="btn btn-sm btn-outline-danger" data-act="hdel" data-id="${x.period.id}" title="Hapus arsip periode"><i class="bx bx-trash"></i></button>
-      </td></tr>`).join('')}
-    </tbody><tfoot><tr class="fw-bold"><td colspan="2">TOTAL TAHUN ${J.historyYear}</td><td class="text-end">${total('peristiwa')}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(total('jasproBruto')))}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(total('transport')))}</td><td class="text-end text-nowrap">Rp ${rp(Math.round(total('jasproBruto')+total('transport')))}</td><td></td></tr></tfoot></table></div>`:'<div class="text-center py-5 text-body-secondary">Belum ada laporan tersimpan untuk tahun ini.</div>'}
-  </div></div>${selected&&Number(selected.tahun)===Number(J.historyYear)?jpDetailPeriode(selected):''}`;
+  </section>`;
 }
+
+function jpBuildMatchedRows(laporan, settings) {
+  const index = JX.buildMasterIndex(J.master);
+  return (laporan?.rows || []).map(row => {
+    const match = JX.matchPenghulu(row.nama, J.master, index);
+    return {
+      ...row,
+      ...JX.classifyRow(row, settings || jpDef()),
+      rekening: match.entry?.noRekening || row.noRekeningSumber || '',
+      namaPemilik: match.entry?.namaPemilik || '',
+      matchStatus: match.entry ? match.status : 'TIDAK_DITEMUKAN',
+      candidates: match.candidates || []
+    };
+  });
+}
+
 function jpDetailPeriode(period) {
-  const s=jpMuatSet(period.settings),data=jpHitung(period.laporan,s),f=n=>'Rp '+rp(Math.round(n||0));
-  return `<div class="card"><div class="card-body">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3"><div><h5 class="mb-1">Rincian ${esc(jpPeriodLabel(period.id))}</h5><small class="text-body-secondary">Sumber: ${esc(period.laporan?.fileName||'Laporan Nominatif')}</small></div><span class="badge bg-label-primary">${data.rows.length} baris</span></div>
-    <div class="row g-3 mb-3">${jpCard('bx-wallet','primary',f(data.jasproBruto),'Jaspro bruto')}${jpCard('bx-receipt','warning',f(data.pph),'Potongan PPh')}${jpCard('bx-wallet','success',f(data.jaspro),'Jaspro bersih')}${jpCard('bx-bus','info',f(data.transport),'Transport')}${jpCard('bx-calculator','primary',f(data.total),'Total nominal diterima')}${jpCard('bx-check-double',data.mismatchCount?'warning':'success',data.mismatchCount,'Selisih dengan kolom J')}</div>
-    <div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>No</th><th>Nama Penghulu</th><th>KUA</th><th>NIP</th><th>Golongan</th><th>Tanggal</th><th class="text-end">Peristiwa (G)</th><th class="text-end">Jaspro/peristiwa (H÷G)</th><th class="text-end">Transport/peristiwa (I÷G)</th><th class="text-end">Jaspro bruto</th><th class="text-end">Transport bruto</th><th class="text-end">Diterima file (J)</th><th class="text-end">Total bruto (H+I)</th><th>Pemeriksaan</th></tr></thead><tbody>
-      ${data.rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.nama)}</td><td>${esc(r.kua)}</td><td>${esc(r.nip)}</td><td>${esc(r.golongan)}</td><td class="text-nowrap">${JX.tglSah(r.tanggal)?JX.tglID(r.tanggal):'–'}</td><td class="text-end">${r.jumlahPeristiwa}</td><td class="text-end text-nowrap">${f(r.tarifJaspro)}</td><td class="text-end text-nowrap">${f(r.tarifTransport)}</td><td class="text-end text-nowrap">${f(r.jasproSubtotal)}</td><td class="text-end text-nowrap">${f(r.transpoSubtotal)}</td><td class="text-end text-nowrap">${r.jumlahDiterimaSumber==null?'–':f(r.jumlahDiterimaSumber)}</td><td class="text-end text-nowrap fw-semibold">${f(r.jumlahDiterimaHitung)}</td><td>${r.jumlahDiterimaSumber==null?'<span class="badge bg-label-secondary">Tidak ada di file</span>':r.jumlahDiterimaCocok?'<span class="badge bg-label-success">Sesuai</span>':'<span class="badge bg-label-warning">Selisih '+f(Math.abs(r.selisihJumlahDiterima))+'</span>'}</td></tr>`).join('')}
-    </tbody><tfoot><tr class="fw-bold"><td colspan="6">TOTAL</td><td class="text-end">${data.peristiwa}</td><td class="text-end">–</td><td class="text-end">–</td><td class="text-end text-nowrap">${f(data.jasproBruto)}</td><td class="text-end text-nowrap">${f(data.transport)}</td><td class="text-end text-nowrap">${f(data.sourceTotal)}</td><td class="text-end text-nowrap">${f(data.jasproBruto+data.transport)}</td><td>${data.mismatchCount ? data.mismatchCount + ' baris selisih' : '—'}</td></tr></tfoot></table></div>
-  </div></div>`;
+  const settings = jpMuatSet(period.settings);
+  const data = jpHitung(period.laporan, settings);
+  const rows = jpBuildMatchedRows(period.laporan, settings);
+  const f = value => 'Rp ' + rp(Math.round(value || 0));
+  const missing = rows.filter(r => !r.rekening || !['OTOMATIS', 'MANUAL'].includes(r.matchStatus)).length;
+  const adaTgl = rows.some(r => JX.tglSah(r.tanggal));
+  return `<section class="card jp-detail-card">
+    <div class="card-body">
+      <div class="jp-detail-top">
+        <button class="btn btn-outline-secondary" data-act="hback"><i class="bx bx-arrow-back"></i> Kembali ke riwayat</button>
+        <span class="text-body-secondary small">Tahun ${period.tahun}</span>
+      </div>
+      <div class="jp-detail-title">
+        <div>
+          <h5 class="mb-1">Rincian ${esc(jpPeriodLabel(period.id))}</h5>
+          <p class="text-body-secondary mb-0">Sumber: ${esc(period.laporan?.fileName || 'Laporan Nominatif')}</p>
+        </div>
+        <span class="badge bg-label-primary">${rows.length} baris</span>
+      </div>
+      <div class="row g-3 mb-4">
+        ${jpCard('bx-wallet', 'primary', f(data.jasproBruto), 'Jaspro bruto')}
+        ${jpCard('bx-receipt', 'warning', f(data.pph), 'Potongan PPh')}
+        ${jpCard('bx-wallet', 'success', f(data.jaspro), 'Jaspro bersih')}
+        ${jpCard('bx-bus', 'info', f(data.transport), 'Transport')}
+        ${jpCard('bx-calculator', 'primary', f(data.total), 'Total diterima')}
+        ${jpCard('bx-check-double', data.mismatchCount ? 'warning' : 'success', data.mismatchCount, 'Selisih kolom J')}
+      </div>
+      ${missing ? `<div class="alert alert-warning py-2" role="status">${missing} baris belum memiliki kecocokan rekening yang dapat dipastikan. Periksa nama penghulu pada Master Rekening sebelum mengunduh nominatif.</div>` : ''}
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h6 class="mb-0">Rincian per penghulu</h6>
+        <button class="btn btn-primary" data-act="detail-process">${J.showPreview ? '<i class="bx bx-refresh"></i> Perbarui pratinjau' : '<i class="bx bx-check-double"></i> Cocokkan &amp; Pratinjau Data'}</button>
+      </div>
+      <div class="jp-table-wrap">
+        <table class="table table-sm table-hover align-middle mb-0 jp-detail-table">
+          <thead><tr>
+            <th>No</th><th>Nama Penghulu</th><th>KUA</th><th>NIP</th><th>Golongan</th>
+            <th>Nomor rekening</th><th>Status rekening</th>${adaTgl ? '<th>Tanggal</th>' : ''}
+            <th class="text-end">Peristiwa (G)</th><th class="text-end">Jaspro/peristiwa</th>
+            <th class="text-end">Transport/peristiwa</th><th class="text-end">Jaspro bruto</th>
+            <th class="text-end">Transport bruto</th><th class="text-end">Diterima file (J)</th>
+            <th class="text-end">Total bruto (H+I)</th><th>Pemeriksaan</th>
+          </tr></thead>
+          <tbody>${rows.map((r, i) => {
+            const [tone, label] = JST[r.matchStatus] || JST.TIDAK_DITEMUKAN;
+            const rekening = r.rekening ? esc(r.rekening) : '<span class="text-warning">Belum tersedia</span>';
+            const status = r.matchStatus === 'TIDAK_DITEMUKAN' ? 'Tidak cocok' : r.matchStatus === 'AMBIGU' ? 'Perlu dipilih' : r.matchStatus === 'OTOMATIS_FUZZY' ? 'Nama mirip' : r.matchStatus === 'MANUAL' ? 'Manual' : 'Cocok otomatis';
+            return `<tr class="${!r.rekening || !['OTOMATIS', 'MANUAL'].includes(r.matchStatus) ? 'issue' : ''}">
+              <td>${i + 1}</td><td>${esc(r.nama)}</td><td>${esc(r.kua)}</td><td>${esc(r.nip)}</td><td>${esc(r.golongan)}</td>
+              <td class="text-nowrap">${rekening}</td><td><span class="badge bg-label-${tone}" title="${label}">${status}</span></td>
+              ${adaTgl ? `<td class="text-nowrap">${JX.tglSah(r.tanggal) ? JX.tglID(r.tanggal) : '–'}</td>` : ''}
+              <td class="text-end">${r.jumlahPeristiwa}</td><td class="text-end text-nowrap">${f(r.tarifJaspro)}</td>
+              <td class="text-end text-nowrap">${f(r.tarifTransport)}</td><td class="text-end text-nowrap">${f(r.jasproSubtotal)}</td>
+              <td class="text-end text-nowrap">${f(r.transpoSubtotal)}</td><td class="text-end text-nowrap">${r.jumlahDiterimaSumber == null ? '–' : f(r.jumlahDiterimaSumber)}</td>
+              <td class="text-end text-nowrap fw-semibold">${f(r.jumlahDiterimaHitung)}</td>
+              <td>${r.jumlahDiterimaSumber == null ? '<span class="badge bg-label-secondary">Tidak ada di file</span>' : r.jumlahDiterimaCocok ? '<span class="badge bg-label-success">Sesuai</span>' : '<span class="badge bg-label-warning">Selisih ' + f(Math.abs(r.selisihJumlahDiterima)) + '</span>'}</td>
+            </tr>`;
+          }).join('')}</tbody>
+          <tfoot><tr class="fw-bold">
+            <td colspan="${adaTgl ? 8 : 7}">TOTAL</td><td class="text-end">${data.peristiwa}</td><td class="text-end">–</td><td class="text-end">–</td>
+            <td class="text-end text-nowrap">${f(data.jasproBruto)}</td><td class="text-end text-nowrap">${f(data.transport)}</td>
+            <td class="text-end text-nowrap">${f(data.sourceTotal)}</td><td class="text-end text-nowrap">${f(data.jasproBruto + data.transport)}</td>
+            <td>${data.mismatchCount ? data.mismatchCount + ' baris selisih' : '—'}</td>
+          </tr></tfoot>
+        </table>
+      </div>
+      ${J.showPreview ? `<div id="jrev" class="jp-nominatif-preview">${jpReviewHtml()}</div>` : '<div id="jrev"></div>'}
+    </div>
+  </section>`;
 }
 
 /* ---- Langkah 3: Proses & Unduh ---- */
@@ -1850,33 +2410,86 @@ function jpProcBtn() {
   $('jph').textContent = !l && !m ? 'Lengkapi Input Laporan dan Master Rekening terlebih dahulu.' : !l ? 'Unggah Laporan Nominatif terlebih dahulu.' : !m ? 'Tambahkan data Master Rekening terlebih dahulu.' : J.stale && J.rows ? 'Data sumber berubah — klik untuk memperbarui pratinjau.' : '';
 }
 function jpProcess() {
-  const ix = JX.buildMasterIndex(J.master);
-  J.rows = J.laporan.rows.map(r => {
-    const m = JX.matchPenghulu(r.nama, J.master, ix);
-    return { ...r, ...JX.classifyRow(r, J.set), rekening: m.entry ? m.entry.noRekening : (r.noRekeningSumber || ''), namaPemilik: m.entry ? m.entry.namaPemilik : '', matchStatus: m.entry ? m.status : 'TIDAK_DITEMUKAN', candidates: m.candidates };
-  });
-  J.stale = false; jpRender(); $('jrev').scrollIntoView({ behavior: 'smooth' });
+  if (!J.laporan?.rows?.length) return jpToast('Laporan periode ini belum tersedia.', 'warning');
+  if (!J.master.length) return jpToast('Master Rekening masih kosong. Isi Master Rekening terlebih dahulu untuk mencocokkan penerima.', 'warning');
+  J.rows = jpBuildMatchedRows(J.laporan, J.set);
+  J.stale = false;
+  J.showPreview = true;
+  jpRender();
+  document.getElementById('jrev')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function jpReviewHtml() {
+  const R = J.rows;
+  if (!R) return '';
+  const sum = key => R.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+  const ok = R.filter(r => r.matchStatus === 'OTOMATIS').length;
+  const bad = R.filter(r => !['OTOMATIS', 'MANUAL'].includes(r.matchStatus) || !r.rekening).length;
+  const adaTgl = R.some(r => JX.tglSah(r.tanggal));
+  const cekJ = R.filter(r => r.jumlahDiterimaSumber != null);
+  const bedaJ = cekJ.filter(r => !r.jumlahDiterimaCocok).length;
+  return `<section class="card mt-4">
+    <div class="card-body">
+      <div class="jp-review-head">
+        <div>
+          <h6 class="mb-1">Pratinjau nominatif</h6>
+          <p class="text-body-secondary small mb-0">Periksa rekening, golongan, dan hasil perhitungan sebelum mengunduh.</p>
+        </div>
+        <span class="badge bg-label-secondary">${R.length} baris</span>
+      </div>
+      <div class="row g-3 mb-3">
+        ${jpCard('bx-check-circle', 'success', ok, 'Cocok otomatis')}
+        ${jpCard('bx-error', bad ? 'warning' : 'success', bad, 'Perlu ditinjau')}
+        ${jpCard('bx-wallet', 'info', 'Rp ' + rp(Math.round(sum('jasproDiterima'))), 'Jaspro bersih')}
+        ${jpCard('bx-bus', 'info', 'Rp ' + rp(Math.round(sum('transpoDiterima'))), 'Transport')}
+        ${jpCard('bx-check-double', bedaJ ? 'warning' : 'success', cekJ.length ? (cekJ.length - bedaJ) + '/' + cekJ.length : '–', 'Pemeriksaan kolom J')}
+      </div>
+      <p class="small text-body-secondary mb-3">Tarif per peristiwa = H ÷ G untuk Jaspro dan I ÷ G untuk Transport. Kolom J dibandingkan dengan jumlah bruto H+I sebelum PPh. Perubahan rekening di tabel ini hanya berlaku untuk pratinjau dan unduhan saat ini.</p>
+      <div class="jp-table-wrap">
+        <table class="table align-middle mb-0 jp-review-table">
+          <thead><tr><th>No</th><th>Nama</th><th>KUA</th><th>NIP</th><th>Golongan</th><th>Status</th><th>No. Rekening</th><th>Nama Pemilik</th>${adaTgl ? '<th>Tanggal</th>' : ''}<th class="text-end">Peristiwa</th><th class="text-end">Jaspro bersih</th><th class="text-end">Transport</th><th class="text-end">Diterima file (J)</th><th class="text-end">Hasil bruto</th><th>Pemeriksaan</th><th class="text-end">Dibayarkan</th></tr></thead>
+          <tbody>${R.map((r, i) => {
+            const [tone, label] = JST[r.matchStatus] || JST.TIDAK_DITEMUKAN;
+            const isBad = !['OTOMATIS', 'MANUAL'].includes(r.matchStatus) || !r.rekening;
+            const candidate = r.candidates?.[0];
+            const unknown = r.golClass === 'UNKNOWN';
+            return `<tr class="${isBad ? 'issue' : ''}">
+              <td>${i + 1}</td><td>${esc(r.nama)}</td><td>${esc(r.kua)}</td><td>${esc(r.nip)}</td>
+              <td><input class="form-control form-control-sm" style="width:84px" data-i="${i}" data-f="gol" value="${esc(r.golongan)}"><span class="badge bg-label-${unknown ? 'danger' : 'secondary'} mt-1">${unknown ? '? tidak dikenali' : esc(JX.golonganLabel(r.golClass))}</span></td>
+              <td><span class="badge bg-label-${tone}">${label}</span>${isBad && candidate ? `<button class="btn btn-link btn-sm p-0 d-block text-start" data-act="use" data-i="${i}">Pakai: ${esc(candidate.nama.slice(0, 22))}${candidate.nama.length > 22 ? '…' : ''}</button>` : ''}</td>
+              <td><input class="form-control form-control-sm" style="width:140px" list="jdl-list" data-i="${i}" data-f="rek" value="${esc(r.rekening)}" aria-label="Nomor rekening ${esc(r.nama)}"></td>
+              <td><input class="form-control form-control-sm" style="width:160px" data-i="${i}" data-f="own" value="${esc(r.namaPemilik || '')}" placeholder="Sama dengan nama" aria-label="Nama pemilik rekening ${esc(r.nama)}"></td>
+              ${adaTgl ? `<td class="text-nowrap">${JX.tglSah(r.tanggal) ? JX.tglID(r.tanggal) : '–'}</td>` : ''}
+              <td class="text-end">${esc(r.jumlahPeristiwa)}</td>
+              <td class="text-end text-nowrap">${rp(Math.round(r.jasproDiterima))}<div class="small text-body-secondary">@ ${rp(r.tarifJaspro)}</div></td>
+              <td class="text-end text-nowrap">${rp(Math.round(r.transpoDiterima))}<div class="small text-body-secondary">@ ${rp(r.tarifTransport)}</div></td>
+              <td class="text-end text-nowrap">${r.jumlahDiterimaSumber == null ? '–' : rp(Math.round(r.jumlahDiterimaSumber))}</td>
+              <td class="text-end text-nowrap fw-semibold">${rp(Math.round(r.jumlahDiterimaHitung))}</td>
+              <td>${r.jumlahDiterimaSumber == null ? '<span class="badge bg-label-secondary">Tidak ada di file</span>' : r.jumlahDiterimaCocok ? '<span class="badge bg-label-success">Sesuai</span>' : '<span class="badge bg-label-warning">Selisih Rp ' + rp(Math.abs(Math.round(r.selisihJumlahDiterima))) + '</span>'}</td>
+              <td class="text-end text-nowrap fw-semibold">${rp(Math.round(r.jumlahDiterimaBersih))}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+      </div>
+      <datalist id="jdl-list">${J.master.map(m => `<option value="${esc(m.noRekening)}">${esc(m.nama)}</option>`).join('')}</datalist>
+      <div class="jp-download-row">
+        <span class="small text-body-secondary">Unduh data hasil pencocokan</span>
+        <div class="d-flex flex-wrap gap-2">
+          <details class="jp-csv-menu">
+            <summary class="btn btn-outline-secondary"><i class="bx bx-download"></i> Unduh CSV</summary>
+            <div class="jp-csv-options">
+              <button type="button" data-act="dcj">CSV Jaspro</button>
+              <button type="button" data-act="dct">CSV Transport</button>
+            </div>
+          </details>
+          <button class="btn btn-primary" data-act="dxl"><i class="bx bx-file"></i> Unduh Excel</button>
+        </div>
+      </div>
+    </div>
+  </section>`;
 }
 function jpReview() {
-  const R = J.rows, h = $('jrev'); if (!h) return;
-  if (!R) return h.innerHTML = '';
-  const sum = k => R.reduce((s, r) => s + r[k], 0), ok = R.filter(r => r.matchStatus === 'OTOMATIS').length, bad = R.filter(r => !['OTOMATIS', 'MANUAL'].includes(r.matchStatus)).length;
-  const adaTgl = R.some(r => JX.tglSah(r.tanggal)), cekJ = R.filter(r => r.jumlahDiterimaSumber != null), bedaJ = cekJ.filter(r => !r.jumlahDiterimaCocok).length;
-  h.innerHTML = `<div class="row g-3 mb-4">${jpCard('bx-list-ul', 'primary', R.length, 'Total baris')}${jpCard('bx-check-circle', 'success', ok, 'Cocok otomatis')}${jpCard('bx-error', bad ? 'warning' : 'success', bad, 'Perlu ditinjau')}${jpCard('bx-wallet', 'info', 'Rp ' + rp(Math.round(sum('jasproDiterima'))), 'Jaspro diterima')}${jpCard('bx-bus', 'info', 'Rp ' + rp(Math.round(sum('transpoDiterima'))), 'Transport diterima')}${jpCard('bx-check-double', bedaJ ? 'warning' : 'success', cekJ.length ? (cekJ.length - bedaJ) + '/' + cekJ.length : '–', 'Pemeriksaan kolom J')}</div>
-    <div class="card mb-3"><div class="card-body"><p class="mb-3">Tinjau hasil pencocokan. Tarif per peristiwa = H ÷ G untuk Jaspro dan I ÷ G untuk Transport. Kolom J adalah jumlah bruto pada file (H+I), sebelum PPh. Hasil hitung bruto dibandingkan dengan J; nilai dibayarkan adalah hasil bruto setelah potongan PPh Jaspro. Kolom Golongan, No. Rekening, dan Nama Pemilik dapat diedit langsung (tidak disimpan ke server).</p>
-    <div class="scroll"><table class="table align-middle mb-0"><thead><tr><th>No</th><th>Nama</th><th>KUA</th><th>NIP</th><th>Golongan</th><th>Status</th><th>No. Rekening</th><th>Nama Pemilik</th>${adaTgl ? '<th>Tanggal</th>' : ''}<th class="text-end">Peristiwa (G)</th><th class="text-end">Jaspro diterima</th><th class="text-end">Transport</th><th class="text-end">Diterima file (J)</th><th class="text-end">Hasil bruto (H+I)</th><th>Pemeriksaan</th><th class="text-end">Dibayarkan</th></tr></thead>
-    <tbody>${R.map((r, i) => {
-      const [c, l] = JST[r.matchStatus] || JST.TIDAK_DITEMUKAN, isBad = !['OTOMATIS', 'MANUAL'].includes(r.matchStatus), cd = r.candidates?.[0], unk = r.golClass === 'UNKNOWN';
-      return `<tr class="${isBad ? 'issue' : ''}"><td>${i + 1}</td><td>${esc(r.nama)}</td><td>${esc(r.kua)}</td><td>${esc(r.nip)}</td>
-        <td><input class="form-control form-control-sm" style="width:84px" data-i="${i}" data-f="gol" value="${esc(r.golongan)}"><span class="badge bg-label-${unk ? 'danger' : 'secondary'} mt-1">${unk ? '? tidak dikenali' : esc(JX.golonganLabel(r.golClass))}</span></td>
-        <td><span class="badge bg-label-${c}">${l}</span>${isBad && cd ? `<button class="btn btn-link btn-sm p-0 d-block text-start" data-act="use" data-i="${i}">Pakai: ${esc(cd.nama.slice(0, 22))}${cd.nama.length > 22 ? '…' : ''}</button>` : ''}</td>
-        <td><input class="form-control form-control-sm" style="width:140px" list="jdl-list" data-i="${i}" data-f="rek" value="${esc(r.rekening)}"></td>
-        <td><input class="form-control form-control-sm" style="width:160px" data-i="${i}" data-f="own" value="${esc(r.namaPemilik || '')}" placeholder="(sama dengan nama)"></td>
-        ${adaTgl ? `<td class="text-nowrap">${JX.tglSah(r.tanggal) ? JX.tglID(r.tanggal) : '<span class="text-body-secondary">–</span>'}</td>` : ''}
-        <td class="text-end">${esc(r.jumlahPeristiwa)}</td><td class="text-end text-nowrap">${rp(Math.round(r.jasproDiterima))}<div class="small text-body-secondary">@ ${rp(r.tarifJaspro)}</div></td><td class="text-end text-nowrap">${rp(Math.round(r.transpoDiterima))}<div class="small text-body-secondary">@ ${rp(r.tarifTransport)}</div></td><td class="text-end text-nowrap">${r.jumlahDiterimaSumber == null ? '–' : rp(Math.round(r.jumlahDiterimaSumber))}</td><td class="text-end text-nowrap fw-semibold">${rp(Math.round(r.jumlahDiterimaHitung))}</td><td>${r.jumlahDiterimaSumber == null ? '<span class="badge bg-label-secondary">Tidak ada di file</span>' : r.jumlahDiterimaCocok ? '<span class="badge bg-label-success">Sesuai</span>' : '<span class="badge bg-label-warning">Selisih Rp ' + rp(Math.abs(Math.round(r.selisihJumlahDiterima))) + '</span>'}</td><td class="text-end text-nowrap fw-semibold">${rp(Math.round(r.jumlahDiterimaBersih))}</td></tr>`;
-    }).join('')}</tbody></table></div>
-    <datalist id="jdl-list">${J.master.map(m => `<option value="${esc(m.noRekening)}">${esc(m.nama)}</option>`).join('')}</datalist></div></div>
-    <div class="d-flex flex-wrap justify-content-end gap-2"><button class="btn btn-outline-secondary" data-act="dct"><i class="bx bx-download"></i> CSV Transport</button><button class="btn btn-outline-secondary" data-act="dcj"><i class="bx bx-download"></i> CSV Jaspro</button><button class="btn btn-primary" data-act="dxl"><i class="bx bx-download"></i> Unduh Laporan Excel</button></div>`;
+  const host = $('jrev');
+  if (host) host.innerHTML = jpReviewHtml();
 }
 // Tarif (kind: xlsx = keduanya | jaspro | transpo) berubah di tengah bulan laporan?
 function jpTarifBerubah(kind = 'xlsx') {
@@ -1891,11 +2504,29 @@ function jpTarifTengah(kind) {
   const n = J.rows.filter(r => (r.jasproTotalSumber == null || r.transportTotalSumber == null) && !JX.tglSah(r.tanggal)).length;
   return n ? { n, acuan: JX.tglID(JX.tanggalAcuan(J.set)) } : null;
 }
-function jpDl(kind) {   // kind: xlsx | jaspro | transpo
-  const rek = J.rows.filter(r => !r.rekening).length, gol = J.rows.filter(r => r.golClass === 'UNKNOWN').length, tengah = jpTarifTengah(kind);
-  const go = () => kind === 'xlsx' ? jpExcel() : jpCsv(kind);
-  const msg = [rek && `${rek} baris tanpa nomor rekening`, kind === 'xlsx' && gol && `${gol} baris golongan tidak dikenali (PPh dihitung 0%)`, tengah && `${tengah.n} baris tanpa tanggal memakai tarif per ${tengah.acuan} padahal tarif berubah di tengah bulan`].filter(Boolean).join(' dan ');
-  if (msg) jpAsk('Masih ada data yang perlu ditinjau', msg + (rek || (kind === 'xlsx' && gol) ? '. File tetap bisa dibuat dengan kolom terkait kosong/0' : '') + '. Lanjutkan mengunduh?', 'Lanjutkan Unduh', go); else go();
+function jpDl(kind) {
+  const unresolved = J.rows.filter(row =>
+    !row.rekening || !['OTOMATIS', 'MANUAL'].includes(row.matchStatus)
+  ).length;
+  const unknownGrade = J.rows.filter(row => row.golClass === 'UNKNOWN').length;
+  const middle = jpTarifTengah(kind);
+  const message = [
+    unresolved && `${unresolved} baris belum memiliki kecocokan nama/nomor rekening yang dapat dipastikan`,
+    kind === 'xlsx' && unknownGrade && `${unknownGrade} baris golongan tidak dikenali (PPh dihitung 0%)`,
+    middle && `${middle.n} baris tanpa tanggal memakai tarif per ${middle.acuan} padahal tarif berubah di tengah bulan`
+  ].filter(Boolean).join(' dan ');
+  const download = () => kind === 'xlsx' ? jpExcel() : jpCsv(kind);
+  if (message) {
+    jpModalClass();
+    jpAsk(
+      'Masih ada data yang perlu ditinjau',
+      message + '. Periksa pratinjau. File tetap dapat dibuat, tetapi kolom rekening atau tarif yang belum pasti dapat memerlukan koreksi. Lanjutkan mengunduh?',
+      'Lanjutkan Unduh',
+      download
+    );
+  } else {
+    download();
+  }
 }
 async function jpExcel() {
   const s = J.set, f = { tempatTanggal: s.tempatTanggal || '' };
@@ -1913,72 +2544,165 @@ function jpCsv(kind) {
 }
 
 /* ---- Event (delegasi pada #jroot) ---- */
-function jpClick(e) {
-  const b = e.target.closest('[data-act]'); if (!b) return;
-  const a = b.dataset.act, id = b.dataset.id;
-  if (a === 'tab') { J.tab = b.dataset.tab; $('jmsg').innerHTML = ''; jpRender(); }
-  else if (a === 'hdetail') { J.historySelected=J.historySelected===id?'':id; jpRender(); }
-  else if (a === 'hedit') { const p=J.periods.find(x=>x.id===id); if(p){jpLoadPeriod(id);J.tab='input';$('jmsg').innerHTML=note('Periode '+esc(jpPeriodLabel(id))+' dibuka. Unggah file baru untuk mengganti arsip periode ini.','info');jpRender();} }
-  else if (a === 'hdel') { const p=J.periods.find(x=>x.id===id); if(p) jpAsk('Hapus arsip '+jpPeriodLabel(id)+'?','Laporan, pengaturan tarif, dan rincian periode ini akan dihapus permanen. Periode lain dan Master Rekening tidak terpengaruh.','Hapus Periode',async()=>{const {error}=await sb.from('jaspro_periode').delete().eq('id',id);if(error)return jpToast('Gagal menghapus periode: '+error.message,'danger');J.periods=J.periods.filter(x=>x.id!==id);if(J.periodId===id)jpLoadPeriod(jpPeriodId(jpDef()));if(J.historySelected===id)J.historySelected='';jpRender();jpToast('Arsip '+jpPeriodLabel(id)+' berhasil dihapus.');},true); }
-  else if (a === 'upl') $('jfl').click();
-  else if (a === 'clr') jpAsk('Hapus laporan tersimpan?', 'Laporan Nominatif yang tersimpan di server akan dihapus.', 'Hapus', async () => { J.laporan = null; J.rows = null; if (await jpSave({ laporan: null })) jpRender(); }, true);
-  else if (a === 'mimp') $('jfm').click();
-  else if (a === 'mexp') jpMExp();
-  else if (a === 'madd') jpMForm();
-  else if (a === 'medit') jpMForm(id);
-  else if (a === 'mdel') {
-    const m = J.master.find(x => x.id === id);
-    if (m) jpAsk('Hapus data penghulu?', `"${m.nama}" akan dihapus dari Master Rekening.`, 'Hapus', async () => { J.master = J.master.filter(x => x.id !== id); J.stale = true; await jpSave({ master: J.master }); jpRender(); }, true);
+function jpDefaultPeriodForYear(year = J.historyYear) {
+  const y = Number(year) || new Date().getFullYear();
+  const periods = J.periods.filter(p => Number(p.tahun) === y).sort((x, z) => z.bulan - x.bulan);
+  if (periods.length) {
+    const selected = J.periods.find(p => p.id === J.historySelected && Number(p.tahun) === y);
+    return selected?.id || periods[0].id;
   }
-  else if (a === 'tadd') {
-    J.set.tarifRiwayat.push({ mulai: '', jaspro: null, transport: null });
-    jpRender();
-    $('jpanel').querySelector(`[data-t="mulai"][data-k="${J.set.tarifRiwayat.length - 1}"]`)?.focus();
-  }
-  else if (a === 'tdel') { J.set.tarifRiwayat.splice(+b.dataset.k, 1); J.stale = true; jpSetSimpan(); jpRender(); }
-  else if (a === 'proc') jpProcess();
-  else if (a === 'use') { const r = J.rows[b.dataset.i], c = r.candidates[0]; Object.assign(r, { rekening: c.noRekening, namaPemilik: c.namaPemilik, matchStatus: 'MANUAL' }); jpReview(); }
-  else if (a === 'dxl') jpDl('xlsx');
-  else if (a === 'dcj') jpDl('jaspro');
-  else if (a === 'dct') jpDl('transpo');
+  const now = new Date();
+  const month = y === now.getFullYear() ? now.getMonth() + 1 : now.getMonth() + 1;
+  return String(y).padStart(4, '0') + '-' + String(month).padStart(2, '0');
 }
-async function jpChange(e) {
-  const t = e.target, d = t.dataset;
-  if (t.id === 'jfl') { jpLaporan(t.files[0]); t.value = ''; }
-  else if (t.id === 'jfm') { jpImport(t.files[0]); t.value = ''; }
-  else if (d.period) {
-    const next={...J.set,[d.period]:d.period==='bulan'?t.value:Number(t.value)},id=jpPeriodId(next);
-    if(!id){t.value=d.period==='bulan'?J.set.bulan:J.set.tahun;return jpToast('Tahun harus berupa angka 1900 sampai 2200.','warning');}
-    if(id!==J.periodId){
-      const saved = await jpSetFlush();
-      if(!saved){t.value=d.period==='bulan'?J.set.bulan:J.set.tahun;return;}
-      jpLoadPeriod(id);jpRender();
-      $('jmsg').innerHTML=J.laporan?note('Memuat arsip '+esc(jpPeriodLabel(id))+'.','info'):note('Periode '+esc(jpPeriodLabel(id))+' belum memiliki laporan.','info');
+
+async function jpDeletePeriod(id, button, dialog) {
+  return jpBusy(button, 'Menghapus…', async () => {
+    try {
+      jpStat('Menghapus…', 'secondary');
+      const { error } = await sb.from('jaspro_periode').delete().eq('id', id);
+      if (error) {
+        jpStat('Gagal menghapus', 'danger');
+        jpToast('Gagal menghapus periode: ' + error.message, 'danger');
+        return false;
+      }
+      J.periods = J.periods.filter(p => p.id !== id);
+      if (J.periodId === id) jpLoadPeriod(jpDefaultPeriodForYear());
+      if (J.historySelected === id) J.historySelected = '';
+      J.showPreview = false;
+      dialog.close();
+      jpRender();
+      jpToast('Arsip ' + jpPeriodLabel(id) + ' berhasil dihapus.');
+      return true;
+    } catch (error) {
+      jpStat('Gagal menghapus', 'danger');
+      jpToast('Gagal menghapus periode: ' + (error?.message || error), 'danger');
+      return false;
     }
-  }
-  else if(d.historyYear!=null){J.historyYear=Number(t.value);J.historySelected='';jpRender();}
-  else if (d.i != null && J.rows) {
-    const r = J.rows[d.i];
-    if (d.f === 'gol') { r.golongan = t.value; Object.assign(r, JX.classifyRow(r, J.set)); jpReview(); }
-    else if (d.f === 'rek') { r.rekening = t.value.trim(); r.matchStatus = 'MANUAL'; const m = J.master.find(x => x.noRekening === r.rekening); if (m) r.namaPemilik = m.namaPemilik; jpReview(); }
-    else if (d.f === 'own') r.namaPemilik = t.value.trim();
-  }
+  });
 }
-function jpInput(e) {
-  const t = e.target;
-  if (t.id === 'jq') { J.q = t.value; const r = jpMRows(); $('jmt').innerHTML = r.html; $('jmc').textContent = jpMCount(r.n); }
-  else if (t.dataset.t) {   // perubahan tarif menurut tanggal: kolom mulai | jaspro | transport pada baris ke-k
-    const e = J.set.tarifRiwayat[+t.dataset.k]; if (!e) return;
-    if (t.dataset.t === 'mulai') e.mulai = t.value;
-    else { const v = parseFloat(t.value); e[t.dataset.t] = t.value.trim() === '' || !Number.isFinite(v) ? null : v; }
-    J.stale = true; jpSetSimpan(); jpProcBtn(); jpTarifRefresh();
+
+function jpDeletePeriodDialog(id) {
+  const period = J.periods.find(p => p.id === id);
+  if (!period) return;
+  jpModalClass();
+  jpDlg(`<h5 class="mb-1">Hapus arsip ${esc(jpPeriodLabel(id))}?</h5>
+    <p class="text-body-secondary">Laporan, pengaturan tarif, dan rincian periode ini akan dihapus permanen. Periode lain dan Master Rekening tidak terpengaruh.</p>
+    <div class="d-flex justify-content-end gap-2">
+      <button class="btn btn-outline-secondary" data-cancel-delete>Batal</button>
+      <button class="btn btn-danger" data-confirm-delete><i class="bx bx-trash"></i> Hapus periode</button>
+    </div>`,
+  dialog => {
+    dialog.querySelector('[data-cancel-delete]').onclick = () => dialog.close();
+    dialog.querySelector('[data-confirm-delete]').onclick = event =>
+      jpDeletePeriod(id, event.currentTarget, dialog);
+  });
+}
+
+function jpClick(e) {
+  const button = e.target.closest('[data-act]');
+  if (!button) return;
+  const action = button.dataset.act;
+  const id = button.dataset.id;
+
+  if (action === 'upload-open') jpUploadDialog(jpDefaultPeriodForYear());
+  else if (action === 'master-open') jpMasterDialog();
+  else if (action === 'settings-open') jpSettingsDialog(jpDefaultPeriodForYear());
+  else if (action === 'hdetail') {
+    const period = J.periods.find(p => p.id === id && p.laporan);
+    if (!period) return jpToast('Laporan periode ini tidak ditemukan.', 'warning');
+    J.historyYear = Number(period.tahun);
+    J.historySelected = id;
+    J.showPreview = false;
+    jpLoadPeriod(id);
+    jpRender();
+  } else if (action === 'hback') {
+    J.historySelected = '';
+    J.showPreview = false;
+    J.rows = null;
+    jpRender();
+  } else if (action === 'hedit') {
+    if (J.periods.some(p => p.id === id)) jpUploadDialog(id);
+  } else if (action === 'hdel') {
+    jpDeletePeriodDialog(id);
+  } else if (action === 'detail-process') jpProcess();
+  else if (action === 'use') {
+    const row = J.rows?.[Number(button.dataset.i)];
+    const candidate = row?.candidates?.[0];
+    if (!row || !candidate?.noRekening) return jpToast('Kandidat tidak memiliki nomor rekening.', 'warning');
+    Object.assign(row, {
+      rekening: candidate.noRekening,
+      namaPemilik: candidate.namaPemilik || candidate.nama,
+      matchStatus: 'MANUAL'
+    });
+    jpReview();
+  } else if (action === 'dxl') jpDl('xlsx');
+  else if (action === 'dcj') jpDl('jaspro');
+  else if (action === 'dct') jpDl('transpo');
+}
+
+async function jpChange(e) {
+  const target = e.target;
+  const data = target.dataset;
+
+  if (data.historyYear != null) {
+    const year = Number(target.value);
+    if (!Number.isInteger(year) || year < 1900 || year > 2200) {
+      target.value = String(J.historyYear);
+      return jpToast('Tahun harus berupa angka 1900 sampai 2200.', 'warning');
+    }
+    J.historyYear = year;
+    J.historySelected = '';
+    J.showPreview = false;
+    J.rows = null;
+    jpRender();
+    return;
   }
-  else if (t.dataset.s) {   // pengaturan: ketikan beruntun digabung jadi satu simpan
-    J.set[t.dataset.s] = 'n' in t.dataset ? (parseFloat(t.value) || 0) : t.value; J.stale = true;
-    jpSetSimpan(); jpProcBtn(); jpTarifRefresh();
+
+  if (data.i != null && J.rows) {
+    const row = J.rows[Number(data.i)];
+    if (!row) return;
+    if (data.f === 'gol') {
+      row.golongan = target.value;
+      Object.assign(row, JX.classifyRow(row, J.set));
+      jpReview();
+    } else if (data.f === 'rek') {
+      row.rekening = target.value.trim();
+      row.matchStatus = 'MANUAL';
+      const master = J.master.find(item => item.noRekening === row.rekening);
+      if (master) row.namaPemilik = master.namaPemilik || master.nama;
+      jpReview();
+    } else if (data.f === 'own') {
+      row.namaPemilik = target.value.trim();
+    }
   }
 }
 
+function jpInput(e) {
+  const target = e.target;
+  if (target.id === 'jq') {
+    J.q = target.value;
+    const result = jpMRows();
+    if ($('jmt')) $('jmt').innerHTML = result.html;
+    if ($('jmc')) $('jmc').textContent = jpMCount(result.n);
+  } else if (target.dataset.t) {
+    const entry = J.set.tarifRiwayat[Number(target.dataset.k)];
+    if (!entry) return;
+    if (target.dataset.t === 'mulai') entry.mulai = target.value;
+    else {
+      const value = parseFloat(target.value);
+      entry[target.dataset.t] = target.value.trim() === '' || !Number.isFinite(value) ? null : value;
+    }
+    J.stale = true;
+    jpSetSimpan();
+    jpTarifRefresh();
+  } else if (target.dataset.s) {
+    J.set[target.dataset.s] = 'n' in target.dataset ? (parseFloat(target.value) || 0) : target.value;
+    J.stale = true;
+    jpSetSimpan();
+    jpTarifRefresh();
+  }
+}
 
 // ---- Daftarkan halaman ke router (core.js) ----
 Object.assign(pages, { jaspro: pageJaspro });
