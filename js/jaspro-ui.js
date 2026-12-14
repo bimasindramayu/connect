@@ -228,7 +228,7 @@ async function jpUiPersistUpload(id, report, dialog, button, errorBox) {
   const previous = { set: J.set, laporan: J.laporan, periodId: J.periodId, rows: J.rows, previewPeriodId: J.previewPeriodId };
   const existing = jpUiPeriod(id);
   const parts = id.split('-').map(Number);
-  const settings = jpMuatSet(existing ? existing.settings : jpDef());
+  const settings = jpMuatSet(existing ? existing.settings : Object.assign({}, jpDef(), J.defaultSettings || {}));
   settings.tahun = parts[0];
   settings.bulan = JX.BULAN_LIST[parts[1] - 1];
   J.set = settings;
@@ -439,6 +439,62 @@ async function jpUiImportMaster(file) {
   });
   jpUiSetDialogWide($('dlg'));
 }
+function jpUiDefaultSettingsModal() {
+  const settings = jpMuatDefaultSettings(J.defaultSettings);
+  const fields = [
+    ['pphII', 'PNS Golongan II'], ['pphIII', 'PNS Golongan III'], ['pphIV', 'PNS Golongan IV'], ['pphPPPK', 'PPPK Golongan IX']
+  ];
+  const pph = fields.map(function (field) {
+    return '<div class="col-sm-6"><label class="form-label" for="jp-default-' + field[0] + '">' + field[1] + ' (%)</label><input id="jp-default-' + field[0] + '" class="form-control" type="number" min="0" max="100" step="0.1" data-default-pref="' + field[0] + '" value="' + esc(settings[field[0]]) + '"></div>';
+  }).join('');
+  const signer = [['kpa', 'Kolom Kiri'], ['ppk', 'Kolom Tengah'], ['bendahara', 'Kolom Kanan']].map(function (item) {
+    const key = item[0];
+    return '<div class="col-lg-4"><div class="jp-signer-card"><div class="fw-semibold mb-2">' + item[1] + '</div>' +
+      '<label class="form-label small mb-1" for="jp-default-' + key + 'Jabatan">Jabatan</label><input id="jp-default-' + key + 'Jabatan" class="form-control form-control-sm" data-default-pref="' + key + 'Jabatan" value="' + esc(settings[key + 'Jabatan']) + '">' +
+      '<label class="form-label small mb-1 mt-2" for="jp-default-' + key + 'Nama">Nama</label><input id="jp-default-' + key + 'Nama" class="form-control form-control-sm" data-default-pref="' + key + 'Nama" value="' + esc(settings[key + 'Nama']) + '">' +
+      '<label class="form-label small mb-1 mt-2" for="jp-default-' + key + 'Nip">NIP</label><input id="jp-default-' + key + 'Nip" class="form-control form-control-sm" data-default-pref="' + key + 'Nip" value="' + esc(settings[key + 'Nip']) + '"></div></div>';
+  }).join('');
+  jpDlg(
+    '<div class="jp-modal-head"><div><div class="jp-eyebrow">PENGATURAN DEFAULT</div><h5 class="mb-1">Default Pejabat &amp; PPh</h5><p class="text-body-secondary mb-0">Nilai ini otomatis menjadi isian awal saat membuat arsip bulan baru. Arsip bulan yang sudah tersimpan tidak berubah.</p></div><button class="btn-close" type="button" data-x aria-label="Tutup"></button></div>' +
+    '<div class="mt-4"><h6 class="mb-1">Tarif PPh Jasa Profesi</h6><p class="small text-body-secondary mb-3">PPh dikenakan pada Jasa Profesi. Transport tidak dikenakan PPh.</p><div class="row g-3">' + pph + '</div></div>' +
+    '<div class="mt-4"><h6 class="mb-1">Tempat dan tanggal</h6><input class="form-control mt-2" data-default-pref="tempatTanggal" value="' + esc(settings.tempatTanggal) + '" placeholder="Contoh: Indramayu, 30 November 2026"></div>' +
+    '<div class="mt-4"><h6 class="mb-1">Pejabat penandatangan</h6><div class="row g-3 mt-1">' + signer + '</div></div>' +
+    '<div id="jp-default-error" class="mt-3" aria-live="polite"></div>' +
+    '<div class="d-flex justify-content-end gap-2 mt-4"><button class="btn btn-outline-secondary" type="button" data-x>Batal</button><button class="btn btn-primary" type="button" id="jp-default-save">Simpan Default</button></div>',
+    function (dialog) {
+      dialog.querySelectorAll('[data-x]').forEach(function (button) { button.onclick = function () { dialog.close(); }; });
+      dialog.querySelector('#jp-default-save').onclick = async function () {
+        const button = this;
+        const error = dialog.querySelector('#jp-default-error');
+        error.innerHTML = '';
+        const next = jpMuatDefaultSettings(J.defaultSettings);
+        dialog.querySelectorAll('[data-default-pref]').forEach(function (input) {
+          const key = input.dataset.defaultPref;
+          next[key] = input.type === 'number' ? Number(input.value) : input.value.trim();
+        });
+        const invalid = fields.find(function (field) {
+          const value = next[field[0]];
+          return !Number.isFinite(value) || value < 0 || value > 100;
+        });
+        if (invalid) {
+          error.innerHTML = note('Tarif ' + invalid[1] + ' harus diisi antara 0 sampai 100 persen.', 'warning');
+          return;
+        }
+        jpUiBusy(button, true, 'Menyimpan…');
+        const ok = await jpSave({ defaultSettings: next });
+        if (!ok) {
+          error.innerHTML = note('Setting default belum berhasil disimpan. Perubahan tetap berada di formulir ini.', 'danger');
+          jpUiBusy(button, false);
+          return;
+        }
+        dialog.close();
+        jpUiRender();
+        jpToast('Setting Default Pejabat & PPh berhasil disimpan. Arsip bulan yang sudah ada tidak berubah.');
+      };
+    }
+  );
+  jpUiSetDialogWide($('dlg'));
+}
 function jpUiSettingsModal() {
   const period = jpUiPeriod(J.detailId);
   if (!period) return;
@@ -531,6 +587,7 @@ function jpUiAnnualPage() {
   return '<section class="jp-annual">' +
     '<div class="jp-toolbar mb-3"><div><div class="jp-eyebrow">ARSIP JASPRO TRANSPORT</div><h5 class="mb-1">Riwayat Tahunan</h5><p class="text-body-secondary mb-0">Rekap laporan nominatif per bulan dan rincian pembayaran penghulu.</p></div>' +
       '<div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-primary" data-act="upload"><i class="bx bx-upload me-1"></i>Upload Laporan XLS</button>' +
+      '<button type="button" class="btn btn-outline-primary" data-act="default-setting"><i class="bx bx-slider-alt me-1"></i>Setting Default Pejabat &amp; PPh</button>' +
       '<button type="button" class="btn btn-outline-secondary" data-act="master"><i class="bx bx-wallet me-1"></i>Setting Master Rekening</button></div></div>' +
     (records.length ? '<div class="row g-3 mb-3">' +
       jpCard('bx-wallet', 'primary', jpUiMoney(total('jaspro')), 'Jaspro bersih') +
@@ -649,7 +706,7 @@ pageJaspro = async function () {
     const retainedYear = Number(J.historyYear) || new Date().getFullYear();
     const retainedDetail = J.detailId || '';
     const results = await Promise.all([
-      sb.from('jaspro_data').select('master').eq('id', 1).maybeSingle(),
+      sb.from('jaspro_data').select('master,default_settings').eq('id', 1).maybeSingle(),
       sb.from('jaspro_periode').select('id,tahun,bulan,laporan,settings,updated_at').order('id', { ascending: false })
     ]);
     const masterResult = results[0], periodResult = results[1];
@@ -663,6 +720,9 @@ pageJaspro = async function () {
     }
     J.master = masterResult.data && masterResult.data.master ? masterResult.data.master : [];
     J.periods = periodResult.data || [];
+    const storedDefaults = masterResult.data && masterResult.data.default_settings;
+    const seedPeriod = J.periods.find(function (item) { return item.settings && typeof item.settings === 'object' && Object.keys(item.settings).length; });
+    J.defaultSettings = jpMuatDefaultSettings(storedDefaults && Object.keys(storedDefaults).length ? storedDefaults : (seedPeriod ? seedPeriod.settings : {}));
     J.on = true;
     J.historyYear = firstLoad ? new Date().getFullYear() : retainedYear;
     J.detailId = retainedDetail && J.periods.some(function (item) { return item.id === retainedDetail && item.laporan; }) ? retainedDetail : '';
@@ -690,6 +750,7 @@ jpClick = function (event) {
   const id = button.dataset.id;
   if (action === 'upload') jpUiUploadModal();
   else if (action === 'master') jpUiMasterModal();
+  else if (action === 'default-setting') jpUiDefaultSettingsModal();
   else if (action === 'detail') {
     return jpUiOpenDetail(id);
   } else if (action === 'back') {
