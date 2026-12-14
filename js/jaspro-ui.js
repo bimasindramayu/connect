@@ -711,7 +711,7 @@ pageJaspro = async function () {
     ]);
     const masterResult = results[0], periodResult = results[1];
     if (masterResult.error) {
-      $('jpanel').innerHTML = note('Gagal memuat Master Rekening: ' + masterResult.error.message);
+      $('jpanel').innerHTML = note('Gagal memuat Master Rekening dan Setting Default. Jalankan bop.sql versi terbaru di SQL Editor Supabase terlebih dahulu. Pesan: ' + masterResult.error.message);
       return;
     }
     if (periodResult.error) {
