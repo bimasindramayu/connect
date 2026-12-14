@@ -1510,7 +1510,7 @@ const jpDef = () => ({
   kpaJabatan: 'Kuasa Pengguna Anggaran', kpaNama: '', kpaNip: '', ppkJabatan: 'Pejabat Pembuat Komitmen', ppkNama: '', ppkNip: '',
   bendaharaJabatan: 'Bendahara Bimas', bendaharaNama: '', bendaharaNip: ''
 });
-const jpReset = () => Object.assign(J, { on: false, master: [], laporan: null, rows: null });
+const jpReset = () => Object.assign(J, { on: false, master: [], defaultSettings: {}, laporan: null, rows: null });
 function jpMuatSet(tersimpan) {   // pengaturan tersimpan di atas bawaan; riwayat tarif dijaga selalu berupa daftar
   const s = { ...jpDef(), ...(tersimpan || {}) };
   s.tarifRiwayat = (Array.isArray(s.tarifRiwayat) ? s.tarifRiwayat : []).map(e => ({ mulai: e?.mulai ?? '', jaspro: e?.jaspro ?? null, transport: e?.transport ?? null }));
