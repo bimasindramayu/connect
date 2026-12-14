@@ -1062,6 +1062,8 @@ create table if not exists public.jaspro_data (
   updated_by uuid references auth.users(id),
   updated_at timestamptz not null default now()
 );
+-- Preferensi Pejabat & PPh default disimpan terpisah dari settings arsip bulanan.
+alter table public.jaspro_data add column if not exists default_settings jsonb not null default '{}'::jsonb;
 create or replace function public.jaspro_guard() returns trigger
 language plpgsql set search_path = public as $$
 declare e jsonb; tg text; d date; k text; seen text[] := '{}'::text[];
@@ -1074,6 +1076,14 @@ begin
     if jsonb_array_length(new.laporan->'rows') > 5000 then raise exception 'Laporan Nominatif maksimal 5000 baris.'; end if;
   end if;
   if jsonb_typeof(new.settings) is distinct from 'object' then raise exception 'Pengaturan Jaspro tidak valid.'; end if;
+  if jsonb_typeof(new.default_settings) is distinct from 'object' then raise exception 'Setting default Pejabat & PPh tidak valid.'; end if;
+  foreach k in array array['pphII', 'pphIII', 'pphIV', 'pphPPPK'] loop
+    if new.default_settings ? k and (
+      jsonb_typeof(new.default_settings -> k) is distinct from 'number'
+      or (new.default_settings ->> k)::numeric < 0
+      or (new.default_settings ->> k)::numeric > 100
+    ) then raise exception 'Tarif PPh default % harus berupa angka 0 sampai 100.', k; end if;
+  end loop;
   -- riwayat tarif: tanggal sah dan tidak kembar, nominal null atau 0..1.000.000.000
   if new.settings ? 'tarifRiwayat' then
     if jsonb_typeof(new.settings -> 'tarifRiwayat') is distinct from 'array' then
