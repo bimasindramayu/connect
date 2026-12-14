@@ -1502,7 +1502,7 @@ return { BULAN_LIST, normalizeCoreName, buildMasterIndex, matchPenghulu, golonga
 /* ====== Jaspro Transport: Laporan Nominatif PNBP NR (menu 'jaspro') ======
    Data hanya SATU baris di tabel jaspro_data (id = 1): setiap simpan menimpa data lama, tanpa riwayat.
    settings.tarifRiwayat = perubahan tarif menurut tanggal (JX.tarifPada); hanya perubahan yang lengkap dan sah yang dikirim ke server. */
-const J = { on: false, master: [], laporan: null, set: {}, rows: null, periods: [], periodId: '', historyYear: new Date().getFullYear(), historySelected: '', stale: false, tab: 'input', q: '', t: null };
+const J = { on: false, master: [], defaultSettings: {}, laporan: null, set: {}, rows: null, periods: [], periodId: '', historyYear: new Date().getFullYear(), historySelected: '', stale: false, tab: 'input', q: '', t: null };
 const jpDef = () => ({
   bulan: JX.BULAN_LIST[new Date().getMonth()], tahun: new Date().getFullYear(), tarifJaspro: 100000, tarifTransport: 50000,
   tarifRiwayat: [], tanggalAcuan: '',
@@ -1516,6 +1516,23 @@ function jpMuatSet(tersimpan) {   // pengaturan tersimpan di atas bawaan; riwaya
   s.tarifRiwayat = (Array.isArray(s.tarifRiwayat) ? s.tarifRiwayat : []).map(e => ({ mulai: e?.mulai ?? '', jaspro: e?.jaspro ?? null, transport: e?.transport ?? null }));
   if (typeof s.tanggalAcuan !== 'string') s.tanggalAcuan = '';
   return s;
+}
+const JP_DEFAULT_SETTINGS_KEYS = Object.freeze([
+  'pphII', 'pphIII', 'pphIV', 'pphPPPK', 'tempatTanggal',
+  'kpaJabatan', 'kpaNama', 'kpaNip', 'ppkJabatan', 'ppkNama', 'ppkNip',
+  'bendaharaJabatan', 'bendaharaNama', 'bendaharaNip'
+]);
+function jpMuatDefaultSettings(tersimpan) {
+  const source = tersimpan && typeof tersimpan === 'object' && !Array.isArray(tersimpan) ? tersimpan : {};
+  const fallback = jpDef();
+  const output = {};
+  JP_DEFAULT_SETTINGS_KEYS.forEach(function (key) {
+    const value = Object.prototype.hasOwnProperty.call(source, key) ? source[key] : fallback[key];
+    output[key] = key.indexOf('pph') === 0
+      ? (Number.isFinite(Number(value)) ? Number(value) : fallback[key])
+      : String(value == null ? '' : value);
+  });
+  return output;
 }
 function jpSetOut() {
   return { ...J.set, tarifRiwayat: JX.riwayatPeriksa(J.set.tarifRiwayat).sah, tanggalAcuan: JX.tglSah(J.set.tanggalAcuan) ? J.set.tanggalAcuan : '' };
@@ -1574,6 +1591,13 @@ async function jpSave(patch) {
     const {error}=await sb.from('jaspro_data').upsert({id:1,master:patch.master},{onConflict:'id'});
     jpStat(error?'Gagal menyimpan':'Tersimpan',error?'danger':'success');
     if(error)jpToast('Gagal menyimpan Master Rekening: '+error.message,'danger');else J.master=patch.master;
+    return !error;
+  }
+  if(Object.prototype.hasOwnProperty.call(patch,'defaultSettings')){
+    const settings=jpMuatDefaultSettings(patch.defaultSettings);
+    const {error}=await sb.from('jaspro_data').upsert({id:1,default_settings:settings},{onConflict:'id'});
+    jpStat(error?'Gagal menyimpan':'Tersimpan',error?'danger':'success');
+    if(error)jpToast('Gagal menyimpan Setting Default Pejabat & PPh: '+error.message,'danger');else J.defaultSettings=settings;
     return !error;
   }
   const id=jpPeriodId(J.set);
