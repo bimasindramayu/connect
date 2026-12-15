@@ -992,22 +992,35 @@ async function buildReport(f, m) {
       return q.order('kua_id').order('pos_id').order('bulan');
     });
   }
-  const all = !f.kid, det = f.bentuk === 'detail', lead = all ? 3 : 2;
+  const all = !f.kid, det = f.bentuk === 'detail', wide = all && !det, lead = wide ? 2 : all ? 3 : 2;
   const cols = f.per === 'bulan' ? [f.bulan] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const agg = {}, add = (k, pid, b, n) => { (agg[k + '|' + pid] ||= Array(12).fill(0))[b - 1] += n; };
   rows.forEach(r => Object.entries(r.items).forEach(([pid, n]) => add(r.kua_id, pid, r.bulan, n)));
   rs.forEach(r => add(r.kua_id, r.pos_id, r.bulan, r.nominal));
-  const head = [...(all ? ['KUA'] : []), 'Kode POS', 'POS / Rincian', ...(det ? cols.map(c => BLN3[c - 1]) : []), det ? 'Total' : 'Nominal'];
+  const head = wide
+    ? ['Kode POS', 'POS / Rincian', ...m.kua.map(k => k.nama_kua), 'Total']
+    : [...(all ? ['KUA'] : []), 'Kode POS', 'POS / Rincian', ...(det ? cols.map(c => BLN3[c - 1]) : []), det ? 'Total' : 'Nominal'];
   const body = [];
-  (all ? m.kua : m.kua.filter(k => k.id === f.kid)).forEach(k => m.pos.forEach(p => {
-    const a = agg[k.id + '|' + p.id] || Array(12).fill(0), v = cols.map(c => a[c - 1]);
-    body.push([...(all ? [k.nama_kua] : []), p.kode_pos, p.nama_rincian || p.nama_pos, ...(det ? v : []), v.reduce((s, x) => s + x, 0)]);
-  }));
-  const total = head.map((h, i) => i < lead ? (i === lead - 1 ? 'TOTAL' : '') : body.reduce((s, r) => s + r[i], 0));
+  if (wide) {
+    // Rekap seluruh KUA: POS tetap menjadi baris, setiap kecamatan/KUA menjadi kolom.
+    m.pos.forEach(p => {
+      const values = m.kua.map(k => {
+        const a = agg[k.id + '|' + p.id] || Array(12).fill(0);
+        return cols.reduce((sum, month) => sum + a[month - 1], 0);
+      });
+      body.push([p.kode_pos, p.nama_rincian || p.nama_pos, ...values, values.reduce((sum, value) => sum + value, 0)]);
+    });
+  } else {
+    (all ? m.kua : m.kua.filter(k => k.id === f.kid)).forEach(k => m.pos.forEach(p => {
+      const a = agg[k.id + '|' + p.id] || Array(12).fill(0), v = cols.map(c => a[c - 1]);
+      body.push([...(all ? [k.nama_kua] : []), p.kode_pos, p.nama_rincian || p.nama_pos, ...(det ? v : []), v.reduce((sum, x) => sum + x, 0)]);
+    }));
+  }
+  const total = head.map((h, i) => i < lead ? (i === lead - 1 ? 'TOTAL' : '') : body.reduce((sum, row) => sum + row[i], 0));
   const kn = all ? 'Seluruh KUA' : m.kua.find(k => k.id === f.kid)?.nama_kua || '';
   const jenis = f.nom === 'rpd' ? 'RPD' : 'Realisasi';
   return {
-    head, body, total, lead, det,
+    head, body, total, lead, det, wide,
     title: `Laporan ${jenis} ${det ? 'Detail' : 'Rekap'} ${f.tahun}`,
     sub: [kn, f.per === 'bulan' ? `${BULAN[f.bulan - 1]} ${f.tahun}` : `Tahun ${f.tahun}`,
       f.nom === 'realisasi' ? { ok: 'Disetujui + Dibayar', paid: 'Dibayar saja', all: 'Semua status' }[f.st] : null,
@@ -1054,7 +1067,7 @@ async function buildSakti(f, m) {   // Rekap RPD vs Realisasi per KUA x POS: SAK
 async function toXlsx(r) {
   await loadJs(CDN.xlsx);
   const ws = XLSX.utils.aoa_to_sheet([[r.title], [r.sub], [], r.head, ...r.body, r.total]);
-  ws['!cols'] = r.head.map((h, i) => ({ wch: i >= r.lead ? 14 : i === r.lead - 1 || h === 'KUA' ? 30 : 11 }));
+  ws['!cols'] = r.head.map((h, i) => ({ wch: r.wide && i >= r.lead && i < r.head.length - 1 ? 18 : i >= r.lead ? 14 : i === r.lead - 1 || h === 'KUA' ? 30 : 11 }));
   Object.keys(ws).forEach(a => { if (a[0] !== '!' && ws[a].t === 'n') ws[a].z = '#,##0'; });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Laporan');
